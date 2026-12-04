@@ -5,7 +5,10 @@ export async function facebookBot(action,payload={}){
   if(guard&&payload.jobId)guard.actionAt=Date.now();
   el.click();
  };
- const sleep=ms=>new Promise(r=>setTimeout(r,ms));const norm=s=>String(s||'').normalize('NFKC').replace(/[\u200b-\u200f\u034f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ // 3.8.7: Facebook vẽ emoji thành <img alt>, nên innerText của bài đã đăng thiếu emoji. So khớp sau khi bỏ emoji và khoảng trắng ở cả hai phía.
+ const flat=s=>String(s||'').normalize('NFKC').replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u200d\u20e3]/gu,'').replace(/[\s\u200b-\u200f\u034f\ufe0e\ufe0f]/gu,'').toLowerCase();
+ const norm=s=>String(s||'').normalize('NFKC').replace(/[\u200b-\u200f\u034f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
  // 3.8.6: không loại phần tử theo opacity. Tab nền/cửa sổ bị che làm Chrome dừng animation,
  // hộp soạn có thể kẹt ở opacity 0 dù đã dựng xong và thao tác được.
  const visible=e=>!!(e&&e.isConnected&&!e.closest('[hidden],[inert],[aria-hidden="true"]')&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');
@@ -121,7 +124,7 @@ export async function facebookBot(action,payload={}){
   // "+N" chỉ tính khi nhãn nằm đè lên một ảnh xem trước (tránh "+4" ở chỗ khác trong hộp soạn).
   const overlaps=(a,b)=>{const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return x.width>0&&x.left<y.right&&x.right>y.left&&x.top<y.bottom&&x.bottom>y.top;};
   let extra=0;for(const e of all('span,div',root))if(!e.children.length){const m=(e.innerText||'').trim().match(/^\+\s?(\d{1,3})$/);if(m&&imageEls.some(img=>overlaps(e,img)))extra=Math.max(extra,Number(m[1]));}
-  const albumLabel=Math.max(0,...[root,...all('[aria-label]',root)].map(e=>{const m=(e.getAttribute('aria-label')||'').match(/(?:^|\s)(\d{1,3})\s*(?:photos|images|ảnh)(?:\s|$)|^(?:edit all|chỉnh sửa tất cả|sửa tất cả)\s*\(?(\d{1,3})\)?/i);return m?Number(m[1]||m[2]):0;}));
+  const albumLabel=Math.max(0,...[...[root,...all('[aria-label]',root)].map(e=>e.getAttribute('aria-label')||''),...buttons(root).map(label)].map(text=>{const m=String(text).match(/(?:^|\s)(\d{1,3})\s*(?:photos|images|ảnh)(?:\s|$)|(?:ảnh\/video|photo\/video|photos\/videos)[,:]?\s*(?:đã thêm|added)\s*(\d{1,3})|^(?:edit all|chỉnh sửa tất cả|sửa tất cả)\s*\(?(\d{1,3})\)?/i);return m?Number(m[1]||m[2]||m[3]):0;}));
   // Ô cuối mang nhãn "+N" đã nằm trong N (log thật: 5 ô + "+2" = 6 ảnh, 5 ô + "+6" = 10 ảnh).
   const total=Math.max(images+videos+(extra?extra-1:0),albumLabel);
   const loading=Boolean(all('[role="progressbar"]',root).length||/uploading|đang tải lên|processing video|đang xử lý video/i.test(root.innerText));
@@ -304,6 +307,147 @@ export async function facebookBot(action,payload={}){
    catch{throw Error('Facebook chưa hiển thị tên trên trang cá nhân. Mở trang của bạn rồi bấm Liên kết tài khoản.');}
   }
   if(action==='identity')return {ok:true,actor:await identity()};
+  // 3.8.7: liên kết nick tự động. UID lấy từ phiên đăng nhập (cookie c_user, chỉ đọc tại máy), không cần
+  // người dùng dán link hay tra UID của trang dùng tên rút gọn (vd. facebook.com/hoang.quang.anh.591271).
+  // Tên lấy từ nhãn ảnh đại diện lớn ở đầu trang (Facebook đã bỏ thẻ h1; tiêu đề tab có lúc chỉ là "Facebook").
+  if(action==='self-uid'){
+   const uid=sessionUid();if(!uid)throw Error('Chrome Profile này chưa đăng nhập Facebook. Đăng nhập rồi bấm Liên kết lại.');
+   const here=new URL(location.href),pageId=here.pathname==='/profile.php'?here.searchParams.get('id'):'';
+   if(pageId&&pageId!==uid)throw Error('Trang đang mở (UID '+pageId+') không phải nick đang đăng nhập (UID '+uid+').');
+   const clean=v=>String(v||'').normalize('NFKC').replace(/^\(\d+\)\s*/,'').replace(/\s*[|·–-]\s*Facebook\s*$/i,'').replace(/\s+/g,' ').trim();
+   const root=document.querySelector('[role=main]')||document.body;
+   const avatar=[...root.querySelectorAll('svg[aria-label]')].filter(s=>s.querySelector('image')&&!s.closest('[role=article],article,[role=feed],[role=banner],nav')&&s.getBoundingClientRect().width>=100&&/\/photo/.test(s.closest('a[href]')?.getAttribute('href')||'')).sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];
+   // Trang của chính mình: ảnh đại diện mang nhãn "Hành động với ảnh đại diện", nên lấy thêm dòng tên chữ lớn ở đầu trang.
+   const bigName=[...root.querySelectorAll('h1,h2,span')].find(e=>{const t=(e.innerText||'').trim(),r=e.getBoundingClientRect();return t&&t.length<80&&!t.includes('\n')&&r.top<900&&parseFloat(getComputedStyle(e).fontSize)>=24;})?.innerText;
+   const avatarLabel=avatar?.getAttribute('aria-label');
+   const name=[/^(hành động|actions?)\b/i.test(avatarLabel||'')?'':avatarLabel,bigName,document.querySelector('meta[property="og:title"]')?.content,document.title].map(clean).find(v=>v&&!/^facebook$/i.test(v)&&v.length<100)||'';
+   const handle=pageId?'':here.pathname.replace(/^\/|\/$/g,'');
+   return {ok:true,uid,name,handle,url:location.href};
+  }
+  // 3.8.7-story: ĐĂNG STORY trên trang facebook.com/stories/create. Vùng riêng, KHÔNG dùng hộp soạn bài viết.
+  // Không bao giờ bấm thẻ "Tạo tin dạng ảnh" (mở hộp chọn tệp của Windows, bot không điều khiển được): tệp được
+  // đặt thẳng vào ô input[type=file] có sẵn của trang. Chỉ bấm "Chia sẻ lên tin" sau khi bộ điều khiển cấp quyền.
+  if(action.startsWith('story-')){
+   const storyPage=()=>/^\/stories\/create\/?$/.test(location.pathname);
+   const shareName=/^(?:chia sẻ lên tin|chia sẻ vào tin|chia sẻ tin|chia sẻ lên tin của bạn|share to story|share story|share to your story)$/i;
+   const discardName=/^(?:bỏ|bỏ tin|hủy|discard|discard story|cancel)$/i;
+   const textCardName=/^(?:tạo tin dạng văn bản|create a text story)$/i;
+   const photoCardName=/^(?:tạo tin dạng ảnh|create a photo story)$/i;
+   const failure=/không thể chia sẻ|không thể đăng|không đăng được|chưa thể chia sẻ|couldn.t (?:share|post|upload)|can.t (?:share|post|upload)|something went wrong|đã xảy ra lỗi|có lỗi xảy ra|không được hỗ trợ|not supported|định dạng không/i;
+   const busyText=/đang chia sẻ|đang đăng|đang tải lên|đang xử lý|sharing|posting|uploading|processing/i;
+   const cards=re=>all('[role="button"],button,[tabindex="0"]').filter(e=>re.test(label(e))&&String(e.innerText||'').length<80);
+   const shares=()=>{const m=buttons().filter(e=>shareName.test(label(e)));return m.filter(e=>!m.some(o=>o!==e&&e.contains(o)));};
+   const busy=()=>all('[role="progressbar"]').length>0||all('[role="status"],[role="alert"],[aria-live],[role="dialog"]').some(e=>busyText.test(e.innerText||''));
+   const alertBox=()=>all('[role="alert"],[role="alertdialog"],[role="dialog"]').find(e=>failure.test(e.innerText||''));
+   const textField=()=>{const f=all('textarea,[contenteditable="true"]').filter(e=>!e.closest('[role="combobox"],[role="search"],[role="banner"],nav'));const named=f.filter(e=>/bắt đầu nhập|start typing|nhập nội dung|type something/i.test(label(e)+' '+(e.getAttribute('placeholder')||'')+' '+(e.getAttribute('aria-placeholder')||'')));return named.length===1?named[0]:f.length===1?f[0]:null;};
+   const fieldText=e=>e?(e.tagName==='TEXTAREA'||e.tagName==='INPUT'?e.value:editorText(e)):'';
+   const previews=()=>all('img,video,canvas',document.querySelector('[role="main"]')||document.body).filter(e=>{const r=e.getBoundingClientRect();return r.width>=120&&r.height>=120&&!e.closest('[role="navigation"],[role="banner"],nav');}).length;
+   const ready=()=>{const s=shares(),enabled=s.filter(e=>!disabled(e)),a=alertBox();const status=a?'error':s.length>1?'ambiguous-button':!s.length?'missing-button':!enabled.length?'disabled-button':busy()?'busy':'ready';return {status,button:status==='ready'?enabled[0]:null,candidates:s.map(e=>({label:label(e).slice(0,80),disabled:disabled(e)})),error:a?String(a.innerText||'').replace(/\s+/g,' ').slice(0,160):''};};
+   const diag=()=>{try{const r=ready();return {stage:action,status:r.status,page:location.pathname,visibility:document.visibilityState,language:document.documentElement.lang||'',viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},candidates:r.candidates,previews:previews(),fileInputs:[...document.querySelectorAll('input[type="file"]')].map(i=>i.accept||'*').slice(0,6),visibleButtons:buttons().map(e=>label(e).slice(0,60)).filter(Boolean).slice(0,25)};}catch{return {stage:action,status:'diagnostic-unavailable'};}};
+   const storyActor=()=>{const want=actorUid(),me=sessionUid();if(!want)throw Error('Nick liên kết chưa có UID. Bấm "Liên kết tài khoản" lại (tự lấy UID) rồi xếp Story.');if(!me)throw Error('Chrome Profile này chưa đăng nhập Facebook.');if(want!==me)throw Error('Sai tài khoản đăng: Facebook đang đăng nhập UID '+me+', khác nick đã liên kết (UID '+want+').');rememberActor();};
+   const expected=Array.isArray(payload.expectedMedia)?payload.expectedMedia:[];
+   const proofOf=()=>{if(!expected.length)return {jobId:payload.jobId,token:payload.token,count:0,images:0,videos:0,proofId:''};const p=globalThis.__deskMediaProof;if(!p||p.jobId!==payload.jobId||p.token!==payload.token||JSON.stringify(p.expected)!==JSON.stringify(expected))throw Error('Dừng an toàn: chưa có bằng chứng tải tệp Story của lượt này.');return {jobId:payload.jobId,token:payload.token,count:expected.length,images:expected.filter(t=>t==='image').length,videos:expected.filter(t=>t==='video').length,proofId:p.id};};
+   const textOk=()=>payload.storyKind!=='text'||norm(fieldText(textField()))===norm(payload.text);
+   try{
+    if(action==='story-open'){
+     if(!storyPage())throw Error('Không ở trang tạo tin (facebook.com/stories/create).');
+     storyActor();
+     await wait(()=>cards(textCardName).length||cards(photoCardName).length||document.querySelector('input[type="file"]')||shares().length,20000).catch(()=>{throw Error('Trang tạo tin chưa hiện lựa chọn "Tạo tin dạng ảnh / văn bản".');});
+     if(shares().length)throw Error('Trang tạo tin đang có bản nháp khác. Bot không ghi đè; bỏ bản nháp đó trước.');
+     document.documentElement.dataset.facebookDeskJob=payload.jobId;document.documentElement.dataset.facebookDeskToken=payload.token;
+     if(payload.storyKind==='text'){
+      const card=cards(textCardName);if(card.length!==1)throw Error('Không xác định duy nhất thẻ "Tạo tin dạng văn bản".');
+      botClick(card[0]);await wait(()=>textField(),15000).catch(()=>{throw Error('Đã mở tin dạng văn bản nhưng chưa thấy ô nhập chữ.');});
+     }
+     return {ok:true,uiDiagnostic:diag()};
+    }
+    cancel();storyActor();
+    if(action==='story-text'){
+     const f=textField();if(!f)throw Error('Không thấy ô nhập chữ của tin.');if(fieldText(f).trim())throw Error('Ô nhập chữ của tin đã có nội dung.');
+     if(f.isContentEditable)await fillText(f,payload.text);else inputValue(f,payload.text);
+     await wait(textOk,5000).catch(()=>{throw Error('Chữ trong tin chưa khớp sau khi điền.');});
+     return {ok:true};
+    }
+    if(action==='story-upload'){
+     if(payload.files?.length!==1)throw Error('Mỗi tin chỉ tải đúng 1 tệp.');
+     const f=payload.files[0];let file;
+     if(f.transferId){const record=globalThis.__deskStagedFiles?.get(f.transferId);if(!record||record.next!==f.chunks||record.size!==f.size)throw Error('Chưa chuyển đủ tệp '+f.name);file=new File(record.parts,f.name,{type:f.type});}
+     else file=new File([Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0))],f.name,{type:f.type});
+     const accepts=input=>!input.accept||input.accept.split(',').some(v=>{v=v.trim().toLowerCase();return v===file.type||v===file.type.split('/')[0]+'/*'||(v.startsWith('.')&&file.name.toLowerCase().endsWith(v));});
+     const inputs=[...document.querySelectorAll('input[type="file"]')].filter(i=>!i.disabled&&!i.closest('[role="dialog"]')&&accepts(i));
+     if(!inputs.length){const any=[...document.querySelectorAll('input[type="file"]')].map(i=>i.accept||'*');throw Error(file.type.startsWith('video/')?'Trang tạo tin của Facebook trên máy này không nhận video (ô chọn tệp chỉ nhận: '+(any.join(' | ')||'không có')+'). Chưa đăng.':'Không thấy ô chọn ảnh của trang tạo tin. Chưa đăng.');}
+     const dt=new DataTransfer();dt.items.add(file);inputs[0].files=dt.files;inputs[0].dispatchEvent(new Event('input',{bubbles:true}));inputs[0].dispatchEvent(new Event('change',{bubbles:true}));
+     const video=file.type.startsWith('video/');
+     await wait(()=>{const a=alertBox();if(a)throw Error('Facebook báo lỗi khi nhận tệp: '+String(a.innerText||'').replace(/\s+/g,' ').slice(0,160));return shares().length>0;},video?120000:45000).catch(e=>{throw Error(/báo lỗi/.test(e.message)?e.message:'Facebook chưa mở trình chỉnh sửa tin sau khi nhận tệp. Chưa đăng.');});
+     for(const x of payload.files)if(x.transferId)globalThis.__deskStagedFiles?.delete(x.transferId);
+     let stable=0;const start=Date.now();
+     while(Date.now()-start<(video?900000:120000)){await sleep(1000);cancel();const r=ready();if(r.status==='error')throw Error('Facebook báo lỗi khi xử lý tệp: '+r.error);stable=r.status==='ready'?stable+1:0;
+      if(stable>=2){const proof={id:crypto.randomUUID(),jobId:payload.jobId,token:payload.token,expected,count:expected.length};globalThis.__deskMediaProof=proof;return {ok:true,count:expected.length,proofId:proof.id,uiDiagnostic:diag()};}}
+     throw Error('Tệp chưa xử lý xong trên trang tạo tin ['+ready().status+']. Chưa đăng.');
+    }
+    if(action==='story-check'){
+     if(!textOk())throw Error('Chữ trong tin đã thay đổi trước khi đăng.');proofOf();
+     const r=await wait(()=>{const x=ready();return x.status==='ready'||x.status==='error'?x:null;},20000).catch(()=>ready());
+     if(r.status!=='ready')throw Error('Nút "Chia sẻ lên tin" chưa bấm được ['+r.status+(r.error?': '+r.error:'')+'].');
+     return {ok:true,uiDiagnostic:diag()};
+    }
+    if(action==='story-commit'){
+     if(globalThis.__deskSubmitAttempt?.jobId===payload.jobId&&globalThis.__deskSubmitAttempt.token===payload.token)throw Error('Lượt này đã bấm Chia sẻ; không bấm lần hai.');
+     let permission;const permitStart=Date.now();
+     do{
+      if(Date.now()-permitStart>300000)throw Error('Chờ quyền bấm Chia sẻ quá 5 phút (giãn cách thao tác chưa mở). Chưa bấm.');
+      cancel();const restriction=globalThis.deskRestriction?.();if(restriction)throw Error(restriction);
+      storyActor();if(!textOk())throw Error('Chữ trong tin đã thay đổi trong lúc chờ.');
+      const r=ready();if(r.status!=='ready')throw Error('Dừng an toàn: nút "Chia sẻ lên tin" chưa sẵn sàng ['+r.status+'].');
+      permission=await chrome.runtime.sendMessage({type:'bot-permit',jobId:payload.jobId,token:payload.token,mediaProof:proofOf(),audienceProof:{jobId:payload.jobId,token:payload.token,mode:'default'}});
+      if(permission?.data?.waitMs){let left=Math.min(120000,permission.data.waitMs);while(left>0){const part=Math.min(250,left);await sleep(part);left-=part;cancel();}}
+     }while(permission?.data?.waitMs);
+     if(!permission?.ok)throw Error(permission?.error||'Bot đã dừng hoặc lượt đăng đã được sử dụng.');
+     let b;
+     try{cancel();storyActor();if(!textOk())throw Error('Dừng an toàn: chữ trong tin đã thay đổi.');proofOf();const r=ready();b=r.button;if(!b)throw Error('Dừng an toàn: nút "Chia sẻ lên tin" đã thay đổi ['+r.status+'].');const cover=coveredBy(b);if(cover)throw Error('Dừng an toàn: nút "Chia sẻ lên tin" đang bị che ('+cover+').');}
+     catch(error){await chrome.runtime.sendMessage({type:'bot-abort-before-click',jobId:payload.jobId,token:payload.token,reason:error.message}).catch(()=>{});throw error;}
+     globalThis.__deskSubmitAttempt={jobId:payload.jobId,token:payload.token,at:Date.now()};
+     b.scrollIntoView({block:'center',inline:'nearest'});botClick(b);void chrome.runtime.sendMessage({type:'bot-clicked',jobId:payload.jobId,token:payload.token}).catch(()=>{});
+     return {ok:true,clicked:true,uiDiagnostic:diag()};
+    }
+    // Sau khi bấm: Facebook rời trang tạo tin (hoặc bỏ nút Chia sẻ) khi đã nhận tin. Có báo lỗi thì dừng, không bấm lại.
+    if(action==='story-published'){
+     const start=Date.now(),limit=Math.max(15000,Math.min(900000,Number(payload.timeoutMs)||180000));let gone=0;
+     while(Date.now()-start<limit){
+      const restriction=globalThis.deskRestriction?.();if(restriction)throw Error(restriction);
+      const a=alertBox();if(a)throw Error('Facebook báo lỗi sau khi bấm Chia sẻ: '+String(a.innerText||'').replace(/\s+/g,' ').slice(0,160));
+      const open=busy()||(storyPage()&&shares().length>0);gone=open?0:gone+1;
+      if(gone>=4)return {ok:true,published:true,waitedMs:Date.now()-start,page:location.pathname};
+      await sleep(500);
+     }
+     return {ok:true,published:false,waitedMs:Date.now()-start};
+    }
+    // CHẠY THỬ: không bao giờ bấm Chia sẻ. Chụp cấu trúc (ẩn chữ của tin, tên nick, dãy số dài) rồi bỏ bản nháp.
+    if(action==='story-snapshot'){
+     const secret=[payload.actor?.name,payload.text].map(norm).filter(v=>v&&v.length>=3);
+     const scrub=v=>{let t=String(v||'').replace(/\s+/g,' ').trim();if(!t)return '';if(secret.some(x=>norm(t).includes(x)))return '[nội dung tin]';return t.replace(/\d{6,}/g,'[số]').slice(0,90);};
+     const kind=src=>/^blob:/.test(src)?'blob':/^data:/.test(src)?'data':/fbcdn|scontent/.test(src)?'fbcdn':src?'khác':'';
+     const outline=[];const walk=(el,depth)=>{if(outline.length>=700||depth>40)return;const r=el.getBoundingClientRect();const item={d:depth,t:el.tagName.toLowerCase()};const role=el.getAttribute('role');if(role)item.role=role;const aria=el.getAttribute('aria-label');if(aria)item.aria=scrub(aria);
+      if(el.matches('img,video,canvas')){item.w=Math.round(r.width);item.h=Math.round(r.height);item.src=kind(el.currentSrc||el.src||el.poster||'');}
+      if(el.matches('input[type=file]'))item.accept=el.accept||'';if(el.matches('textarea'))item.placeholder=scrub(el.placeholder);
+      if(el.isContentEditable&&el.getAttribute('contenteditable')==='true'){item.editor=true;outline.push(item);return;}
+      if(!el.children.length){const text=(el.textContent||'').trim();if(text)item.text=scrub(text);}
+      if(el.matches('button,[role=button]'))item.label=scrub(label(el));if(el.closest('[aria-disabled="true"]')===el)item.disabled=true;
+      outline.push(item);for(const c of el.children)if(visible(c)||c.matches('input[type=file]'))walk(c,depth+1);};
+     walk(document.querySelector('[role="main"]')||document.body,0);
+     return {ok:true,snapshot:{schema:'desk.ui-snapshot/1',kind:'story',at:new Date().toISOString(),...diag(),nodes:outline.length,outline}};
+    }
+    if(action==='story-discard'){
+     if(!shares().length)return {ok:true,discarded:true};
+     const own=buttons().filter(e=>discardName.test(label(e))&&!e.closest('[role="dialog"],[role="alertdialog"]'));
+     if(!own.length)throw Error('Không thấy nút "Bỏ" của trình tạo tin để bỏ bản nháp chạy thử.');
+     botClick(own[0]);const deadline=Date.now()+15000;
+     while(Date.now()<deadline){await sleep(400);const confirm=all('[role="dialog"],[role="alertdialog"]').flatMap(d=>buttons(d)).find(e=>/^(?:bỏ|bỏ tin|discard|discard story|xác nhận|confirm)$/i.test(label(e))&&!disabled(e));if(confirm){botClick(confirm);await sleep(600);}if(!shares().length)return {ok:true,discarded:true};}
+     throw Error('Chưa bỏ được bản nháp tin chạy thử. Hãy tự bấm Bỏ trên trang tạo tin.');
+    }
+    throw Error('Thao tác Story không hợp lệ.');
+   }catch(error){return {ok:false,error:error.message,action,uiDiagnostic:diag()};}
+  }
   if(action==='open'||action==='resume-open'){
    let actor;const quick=quickActor();
    if(quick==='mismatch')throw Error('Sai tài khoản đăng: Facebook đang đăng nhập UID '+sessionUid()+'.');
@@ -334,7 +478,7 @@ export async function facebookBot(action,payload={}){
    opener.scrollIntoView({block:'center'});botClick(opener);try{await wait(composer,25000);}catch{const dialogs=all('[role="dialog"],dialog');throw Error('Đã bấm mở bài nhưng chưa nhận diện được ô nhập. Hộp thoại hiện: '+dialogs.length+'; số ô nhập theo hộp: '+dialogs.map(d=>draftEditors(d).length).join(','));}if(editor().innerText.trim())throw Error('Facebook phục hồi bản nháp có sẵn. Bot không ghi đè.');
    document.documentElement.dataset.facebookDeskJob=payload.jobId;document.documentElement.dataset.facebookDeskToken=payload.token;await checkActor();return {ok:true,prior,actor};
   }
-  if(['text','upload','upload-check','pick','check','commit','audience'].includes(action)){cancel();await checkActor();}
+  if(['text','upload','upload-check','pick','check','commit','audience','snapshot'].includes(action)){cancel();await checkActor();}
   if(action==='audience')return await ensurePublicAudience();
   if(action==='text'){if(editor().innerText.trim())throw Error('Ô soạn đã có chữ.');await fillText(editor(),payload.text);return {ok:true};}
   if(action==='upload'||action==='upload-check'){
@@ -442,7 +586,7 @@ export async function facebookBot(action,payload={}){
     if(!captionMatches())throw Error('Ô soạn đã thay đổi trong thời gian chờ.');assertMedia();root=composer();
     b=await waitPublish();
     await checkActor();
-    const mediaProof=assertMedia(),audienceProof=checkAudiencePolicy();permission=await chrome.runtime.sendMessage({type:'bot-permit',jobId:payload.jobId,token:payload.token,mediaProof,audienceProof});if(permission?.data?.waitMs){let left=Math.min(10000,permission.data.waitMs);while(left>0){const part=Math.min(250,left);await sleep(part);left-=part;cancel();}}
+    const mediaProof=assertMedia(),audienceProof=checkAudiencePolicy();permission=await chrome.runtime.sendMessage({type:'bot-permit',jobId:payload.jobId,token:payload.token,mediaProof,audienceProof});if(permission?.data?.waitMs){let left=Math.min(120000,permission.data.waitMs);while(left>0){const part=Math.min(250,left);await sleep(part);left-=part;cancel();}}
    }while(permission?.data?.waitMs);
    if(!permission?.ok)throw Error(permission?.error||'Bot đã dừng hoặc lượt đăng đã được sử dụng.');
    const noticeLinks=()=>Array.from(document.querySelectorAll('[role="alert"] a[href],[role="status"] a[href],[aria-live="polite"] a[href],[aria-live="assertive"] a[href]'))
@@ -464,8 +608,59 @@ export async function facebookBot(action,payload={}){
    const publicProof=checkAudiencePolicy();globalThis.__deskSubmitAttempt={jobId:payload.jobId,token:payload.token,at:Date.now()};
    b.scrollIntoView({block:'center',inline:'nearest'});botClick(b);collect();void chrome.runtime.sendMessage({type:'bot-clicked',jobId:payload.jobId,token:payload.token}).catch(()=>{});return {ok:true,clicked:true,audienceProof:publicProof,uiDiagnostic:publishDiagnostic()};
   }
+  // 3.8.7: CHẠY THỬ. Chụp cấu trúc hộp soạn (đã ẩn dữ liệu cá nhân) để dựng bộ test giống Facebook thật,
+  // rồi bỏ bản nháp. Không bao giờ bấm Đăng trong hai thao tác này.
+  if(action==='snapshot'){
+   cancel();const root=composer();if(!root)throw Error('Không thấy hộp soạn để chụp cấu trúc.');
+   const secret=[payload.actor?.name,payload.text,...String(payload.text||'').split(/\n+/)].map(norm).filter(v=>v&&v.length>=3);
+   const scrub=v=>{let t=String(v||'').replace(/\s+/g,' ').trim();if(!t)return '';if(secret.some(x=>norm(t).includes(x)||x.includes(norm(t))&&norm(t).length>=6))return '[nội dung bài]';return t.replace(/\d{6,}/g,'[số]').slice(0,90);};
+   const kind=src=>/^blob:/.test(src)?'blob':/^data:/.test(src)?'data':/fbcdn|scontent/.test(src)?'fbcdn':src?'khác':'';
+   const outline=[];const walk=(el,depth)=>{if(outline.length>=700||depth>40)return;const r=el.getBoundingClientRect();const item={d:depth,t:el.tagName.toLowerCase()};
+    const role=el.getAttribute('role');if(role)item.role=role;const aria=el.getAttribute('aria-label');if(aria)item.aria=scrub(aria);
+    if(el.matches('img,video')){item.w=Math.round(r.width);item.h=Math.round(r.height);item.src=kind(el.currentSrc||el.src||el.poster||'');if(el.tagName==='IMG')item.nat=el.naturalWidth;}
+    if(el.isContentEditable&&el.getAttribute('contenteditable')==='true'){item.editor=true;item.chars=(el.innerText||'').length;outline.push(item);return;}
+    if(el.matches('input[type=file]'))item.accept=el.accept||'';
+    if(!el.children.length){const text=(el.textContent||'').trim();if(text)item.text=scrub(text);}
+    if(el.matches('button,[role=button]'))item.label=scrub(label(el));if(el.closest('[aria-disabled="true"]')===el)item.disabled=true;
+    outline.push(item);for(const c of el.children)if(visible(c)||c.matches('input[type=file]'))walk(c,depth+1);};
+   walk(root,0);
+   const expected=payload.expectedMedia||[];
+   return {ok:true,snapshot:{schema:'desk.ui-snapshot/1',at:new Date().toISOString(),language:document.documentElement.lang||'',viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},visibility:document.visibilityState,expected,media:mediaState(expected),publish:(({status,candidates,cover})=>({status,candidates,cover}))(publishSnapshot(root)),buttons:buttons(root).map(e=>scrub(label(e))).filter(Boolean),nodes:outline.length,outline}};
+  }
+  if(action==='discard'){
+   cancel();let root=composer();if(!root)return {ok:true,discarded:true};
+   const close=buttons(root).filter(e=>/^(?:đóng|close|đóng hộp thoại.*|close (?:the )?(?:composer|dialog).*)$/i.test(label(e)));
+   if(!close.length)throw Error('Không thấy nút Đóng của hộp soạn để bỏ bản nháp.');
+   botClick(close[0]);
+   const leave=/^(?:bỏ|bỏ qua|loại bỏ|discard|leave|rời khỏi|bỏ bài viết|discard post|không lưu|don.t save)$/i;
+   const deadline=Date.now()+15000;
+   while(Date.now()<deadline){
+    await sleep(400);
+    const confirm=all('[role="dialog"],[role="alertdialog"]').flatMap(d=>buttons(d)).find(e=>leave.test(label(e))&&!disabled(e));
+    if(confirm){botClick(confirm);await sleep(600);}
+    if(!composerCandidates().length&&!(globalThis.__deskReviewComposer?.root&&visible(globalThis.__deskReviewComposer.root)))return {ok:true,discarded:true};
+   }
+   throw Error('Chưa bỏ được bản nháp chạy thử; hộp soạn vẫn mở. Hãy tự đóng và chọn Bỏ.');
+  }
+  // 3.8.7: sau khi bấm Đăng, Facebook giữ hộp soạn ("Đang đăng…") tới khi gửi xong album/video rồi mới đóng.
+  // Hộp soạn đóng mà không có báo lỗi = Facebook đã nhận bài. Runner chỉ được rời trang sau bước này:
+  // bản cũ chuyển tab sang trang cá nhân để tìm link sau 12 giây, cắt ngang album/video còn đang gửi.
+  if(action==='published'){
+   cancel();const start=Date.now(),limit=Math.max(15000,Math.min(900000,Number(payload.timeoutMs)||120000));let closed=0;
+   const failure=/không thể đăng|chưa thể đăng|không đăng được|couldn.t (?:be )?(?:post|share)|can.t (?:post|share)|something went wrong|đã xảy ra lỗi|có lỗi xảy ra/i;
+   while(Date.now()-start<limit){
+    const restriction=globalThis.deskRestriction?.();if(restriction)throw Error(restriction);
+    const alert=all('[role="alert"],[role="alertdialog"],[role="dialog"]').find(e=>failure.test(e.innerText||''));
+    if(alert)throw Error('Facebook báo lỗi sau khi bấm Đăng: '+String(alert.innerText||'').replace(/\s+/g,' ').slice(0,160));
+    const review=globalThis.__deskReviewComposer;const busy=all('[role="dialog"],[role="status"],[role="alert"],[aria-live]').some(e=>/đang đăng|đang tải lên|đang xử lý video|posting|uploading|processing video/i.test(e.innerText||'')||(e.matches('[role="dialog"]')&&e.querySelector('[role="progressbar"]')));const open=busy||composerCandidates().length>0||Boolean(review?.root&&visible(review.root));
+    closed=open?0:closed+1;
+    if(closed>=4)return {ok:true,published:true,waitedMs:Date.now()-start};
+    await sleep(500);
+   }
+   return {ok:true,published:false,waitedMs:Date.now()-start};
+  }
   if(action==='verify'){
-   const wanted=norm(payload.text);
+   const wanted=flat(payload.text);const has=(el,part)=>flat(el?.innerText).includes(part);
    const prior=new Set(payload.prior||[]),clicked=new WeakSet();
    const start=Date.now();while(Date.now()-start<12000){
     const receipt=globalThis.__deskPostReceipt;
@@ -477,13 +672,13 @@ export async function facebookBot(action,payload={}){
      });
      if(fresh.length===1)return {ok:true,url:fresh[0],textMatch:true,authorMatch:true,source:'Thông báo Xem bài viết'};
     }
-    if(wanted.replace(/[\s\ufe0e\ufe0f]/gu,'').length<12){await sleep(200);continue;}
+    if(wanted.length<12){await sleep(200);continue;}
     // Facebook can materialize timestamp hrefs on hover. Expand only a matching author's post.
-    const roots=new Set(all('[role="article"],article'));for(const heading of all('h2,h3,h4,[role="heading"]')){let p=heading.parentElement;for(;p&&p!==document.body;p=p.parentElement){if(buttons(p).filter(e=>/actions for this post|hành động.*bài viết/i.test(label(e))).length>1)break;if(norm(p.innerText).includes(wanted.slice(0,80))&&buttons(p).some(e=>/actions for this post|hành động.*bài viết/i.test(label(e)))){roots.add(p);break;}}}
-    for(const root of roots){if(!norm(root.innerText).includes(wanted.slice(0,80)))continue;const author=all('a[href]',root).find(a=>norm(a.innerText)&&/\/profile.php|facebook.com\/[^/?]+\/?(?:\?|$)/.test(a.href));if(!author||profile(author.href)!==profile(payload.actor.url)||norm(author.innerText)!==norm(payload.actor.name))continue;
-     if(!norm(root.innerText).includes(wanted)){const more=buttons(root).find(e=>/^(see more|xem thêm)$/i.test(label(e)));if(more)botClick(more);}
+    const roots=new Set(all('[role="article"],article'));for(const heading of all('h2,h3,h4,[role="heading"]')){let p=heading.parentElement;for(;p&&p!==document.body;p=p.parentElement){if(buttons(p).filter(e=>/actions for this post|hành động.*bài viết/i.test(label(e))).length>1)break;if(has(p,wanted.slice(0,80))&&buttons(p).some(e=>/actions for this post|hành động.*bài viết/i.test(label(e)))){roots.add(p);break;}}}
+    for(const root of roots){if(!has(root,wanted.slice(0,80)))continue;const author=all('a[href]',root).find(a=>norm(a.innerText)&&/\/profile.php|facebook.com\/[^/?]+\/?(?:\?|$)/.test(a.href)&&profile(a.href)===profile(payload.actor.url));if(!author)continue;
+     if(!has(root,wanted)){const more=buttons(root).find(e=>/^(see more|xem thêm)$/i.test(label(e)));if(more)botClick(more);}
      for(const a of all('a[href]',root)){
-      if(a.hash.startsWith('#?')&&norm(root.innerText).includes(wanted)&&!clicked.has(a)&&
+      if(a.hash.startsWith('#?')&&has(root,wanted)&&!clicked.has(a)&&
         !a.closest('p,[data-ad-preview="message"]')&&
         (author.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING)&&
         all('a[href]',root).filter(link=>link.hash.startsWith('#?')).length===1){
@@ -495,9 +690,9 @@ export async function facebookBot(action,payload={}){
       }
       a.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));a.dispatchEvent(new MouseEvent('mouseenter',{bubbles:true}));}
     }
-    const candidates=[];for(const a of all('a[href]')){const url=canonical(a.href);if(!url||prior.has(url))continue;let root=a.closest('[role="article"],article');if(!root){let parent=a.parentElement;for(;parent&&parent!==document.body;parent=parent.parentElement){if(buttons(parent).filter(e=>/actions for this post|hành động.*bài viết/i.test(label(e))).length>1)break;const txt=norm(parent.innerText);if(txt.includes(wanted)&&buttons(parent).some(e=>/actions for this post|hành động.*bài viết|chỉnh sửa/i.test(label(e)))){root=parent;break;}}}
-     if(!root||!norm(root.innerText).includes(wanted))continue;
-     const authorLinks=all('a[href]',root).filter(l=>norm(l.innerText)&&(/\/profile.php|facebook.com\/[^/?]+\/?(?:\?|$)/.test(l.href)));const firstAuthor=authorLinks[0];const author=firstAuthor&&profile(firstAuthor.href)===profile(payload.actor.url)&&norm(firstAuthor.innerText)===norm(payload.actor.name);if(!author)continue;
+    const candidates=[];for(const a of all('a[href]')){const url=canonical(a.href);if(!url||prior.has(url))continue;let root=a.closest('[role="article"],article');if(!root){let parent=a.parentElement;for(;parent&&parent!==document.body;parent=parent.parentElement){if(buttons(parent).filter(e=>/actions for this post|hành động.*bài viết/i.test(label(e))).length>1)break;if(has(parent,wanted)&&buttons(parent).some(e=>/actions for this post|hành động.*bài viết|chỉnh sửa/i.test(label(e)))){root=parent;break;}}}
+     if(!root||!has(root,wanted))continue;
+     const authorLinks=all('a[href]',root).filter(l=>norm(l.innerText)&&(/\/profile.php|facebook.com\/[^/?]+\/?(?:\?|$)/.test(l.href)));const firstAuthor=authorLinks[0];const author=firstAuthor&&profile(firstAuthor.href)===profile(payload.actor.url);if(!author)continue;
      const header=firstAuthor.closest('h2,h3,h4,[role="heading"]');
      if(!header||!(header.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING)||a.closest('p,[data-ad-preview="message"],[data-ad-rendering-role="story_message"]'))continue;
      const menu=buttons(root).find(b=>/actions for this post|hành động.*bài viết|tùy chọn.*bài viết/i.test(label(b)));
