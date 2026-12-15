@@ -18,14 +18,24 @@ async function readStoryCard(prev=''){
   const g=gate();if(g){g.click();await pause(600);continue;}
   const label=[...document.querySelectorAll('[aria-label]')].map(e=>e.getAttribute('aria-label')).find(l=>/^(?:thẻ tin|story card|card)\s+\d+\s*(?:\/|of|trên)\s*\d+$/i.test(l||''));
   const pos=label?.match(/(\d+)\s*(?:\/|of|trên)\s*(\d+)/);
-  const video=[...document.querySelectorAll('video')].find(v=>vis(v)&&cdn(v.currentSrc||v.src)&&cdn(v.currentSrc||v.src)!==prev);
+  let video=[...document.querySelectorAll('video')].find(v=>vis(v)&&cdn(v.currentSrc||v.src)&&cdn(v.currentSrc||v.src)!==prev);
+  // 0.2.27: nhiều trang phát Tin nổi bật theo luồng (thẻ video không có link). Khi đó lấy link MP4 (có tiếng) từ dữ liệu trang
+  // ("playable_url") và chọn link có cùng độ dài, cùng kích thước với video đang phát. Đã soi trên trang thật 16/12/2026.
+  const stream=!video&&[...document.querySelectorAll('video')].find(v=>vis(v)&&!(v.currentSrc||v.src)&&v.readyState>=1&&v.duration>0);
+  if(stream){
+   const text=[...document.scripts].map(e=>e.textContent).join('\n');
+   const urls=[...new Set([...text.matchAll(/"playable_url":"([^"]+)"/g)].map(m=>{try{return cdn(JSON.parse('"'+m[1]+'"'))}catch{return ''}}).filter(Boolean))].filter(u=>u!==prev&&!(globalThis.__deskUsedStory||[]).includes(u));
+   const probe=u=>new Promise(res=>{const v=document.createElement('video');v.preload='metadata';v.muted=true;const done=r=>{v.removeAttribute('src');v.load();res(r)};v.onloadedmetadata=()=>done({u,d:v.duration,w:v.videoWidth,h:v.videoHeight});v.onerror=()=>done(null);setTimeout(()=>done(null),8000);v.src=u;});
+   const found=(await Promise.all(urls.slice(0,60).map(probe))).filter(Boolean).map(c=>({...c,score:Math.abs(c.d-stream.duration)+(c.w*stream.videoHeight===c.h*stream.videoWidth?0:5)})).sort((x,y)=>x.score-y.score)[0];
+   if(found&&found.score<1){(globalThis.__deskUsedStory??=[]).push(found.u);document.querySelector('[aria-label="Tạm dừng"],[aria-label="Pause"]')?.click();return {index:pos?+pos[1]:1,total:pos?+pos[2]:1,kind:'video',src:found.u,bucket:location.pathname.match(/\/stories\/(\d+)/)?.[1]||''};}
+  }
   if(video){
    document.querySelector('[aria-label="Tạm dừng"],[aria-label="Pause"]')?.click();
    return {index:pos?+pos[1]:1,total:pos?+pos[2]:1,kind:'video',src:cdn(video.currentSrc||video.src),bucket:location.pathname.match(/\/stories\/(\d+)/)?.[1]||''};
   }
   const image=[...document.querySelectorAll('img')].filter(im=>vis(im)&&cdn(im.currentSrc||im.src)&&cdn(im.currentSrc||im.src)!==prev&&im.naturalWidth>=300&&im.naturalHeight>=300&&!im.closest('[role=banner],[role=navigation],a[href*="/profile.php"]'))
    .sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];
-  if(image&&pos&&i>=4){
+  if(image&&pos&&i>=4&&(i>=30||![...document.querySelectorAll('video')].some(vis))){
    document.querySelector('[aria-label="Tạm dừng"],[aria-label="Pause"]')?.click();
    return {index:+pos[1],total:+pos[2],kind:'image',src:cdn(image.currentSrc||image.src),bucket:location.pathname.match(/\/stories\/(\d+)/)?.[1]||''};
   }
@@ -33,9 +43,26 @@ async function readStoryCard(prev=''){
  }
  return null;
 }
+// 0.2.27: đọc riêng mục "Tin nổi bật" ở cột trái trang cá nhân (cuộn tới, bấm mũi tên để thấy hết). Không đọc giới thiệu, ảnh đại diện, ảnh bìa.
+async function readHighlightList(){
+ const name=(document.querySelector('h1')?.innerText||'').split('\n')[0].trim();
+ const pause=ms=>new Promise(r=>setTimeout(r,ms));
+ const vis=e=>!!e?.getClientRects().length;
+ const found=new Map();
+ const grab=root=>{for(const a of root.querySelectorAll('a[href*="/stories/"]')){try{const u=new URL(a.href);if(u.searchParams.get('source')!=='profile_highlight'&&!/\/stories\/highlights\//.test(u.pathname))continue;const m=u.pathname.match(/^\/stories\/(?:highlights\/)?(\d+)/);if(m&&!found.has(m[1]))found.set(m[1],{url:u.origin+'/stories/'+m[1]+'/?source=profile_highlight',title:(a.closest('[role=listitem],li')||a).innerText.split('\n').map(s=>s.trim()).filter(s=>s&&!/^\+\s*\d+$/.test(s))[0]?.slice(0,80)||''})}catch{}}};
+ const heading=()=>[...document.querySelectorAll('h2,h3,span')].find(e=>vis(e)&&/^(Tin nổi bật|Featured|Highlights)$/i.test((e.textContent||'').trim()));
+ // Mục Tin nổi bật nằm ở cột trái, phía dưới; Facebook chỉ dựng khi cuộn tới.
+ let h=null;for(let i=0;i<20&&!(h=heading());i++){window.scrollBy(0,700);await pause(500);}
+ if(!h)return {list:[],name};
+ h.scrollIntoView({block:'center'});await pause(1200);
+ let box=h;for(let i=0;i<8&&box.parentElement;i++){box=box.parentElement;if(box.querySelector('a[href*="/stories/"]'))break;}
+ for(let k=0;k<15;k++){grab(box);const next=[...box.querySelectorAll('[role=button][aria-label]')].find(b=>vis(b)&&/tiếp|next|sau/i.test(b.getAttribute('aria-label')));const before=found.size;if(!next)break;next.click();await pause(900);grab(box);if(found.size===before)break;}
+ grab(document);
+ return {list:[...found.values()],name};
+}
 // Chạy trong tab Facebook: sang tin kế tiếp trong cùng mục.
 function nextStoryCard(){
- const b=document.querySelector('[aria-label="Tin tiếp theo"],[aria-label="Next card"],[aria-label="Next story"]');
+ const b=document.querySelector('[aria-label="Thẻ tiếp theo"],[aria-label="Next card"]')||document.querySelector('[aria-label="Tin tiếp theo"],[aria-label="Next story"]');
  if(!b)return false;b.click();return true;
 }
 
@@ -59,10 +86,11 @@ async function collectHighlights(t,folder){
     const res=await fetch(card.src,{credentials:'omit',signal:AbortSignal.timeout(120000)});if(!res.ok)throw Error('Tin '+card.index+': HTTP '+res.status);
     const blob=await res.blob();
     if(!blob.size||!blob.type.startsWith(card.kind+'/'))throw Error('Tin '+card.index+' không trả về tệp '+card.kind+'.');
-    const name='Tin nổi bật – '+(item.title||bucket)+' – '+card.index+'-'+card.total+storyExt(card.kind,blob.type);
+    // 0.2.27: không có Drive (t rỗng) thì giữ link fbcdn gốc; link này hết hạn sau ~1–2 ngày, nên phải đăng sớm.
+    let fileUrl=card.src;if(t){const name='Tin nổi bật – '+(item.title||bucket)+' – '+card.index+'-'+card.total+storyExt(card.kind,blob.type);
     const file=await upload(t,{name,parents:[folder]},blob);
-    await api('drive/v3/files/'+file.id+'/permissions?supportsAllDrives=true',t,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:'reader',type:'anyone',allowFileDiscovery:false})});
-    entries.push({schema:'desk.story/1',kind:card.kind,url:'https://drive.google.com/file/d/'+file.id+'/view',highlight:item.title||'',card:card.index+'/'+card.total,source:'https://www.facebook.com/stories/'+(card.bucket||bucket)+'/'});
+    await api('drive/v3/files/'+file.id+'/permissions?supportsAllDrives=true',t,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:'reader',type:'anyone',allowFileDiscovery:false})});fileUrl='https://drive.google.com/file/d/'+file.id+'/view';}
+    entries.push({schema:'desk.story/1',kind:card.kind,url:fileUrl,highlight:item.title||'',card:card.index+'/'+card.total,source:'https://www.facebook.com/stories/'+(card.bucket||bucket)+'/'});
     if(card.index>=card.total)break;
     const [n]=await chrome.scripting.executeScript({target:{tabId},func:nextStoryCard}).catch(()=>[]);
     if(!n?.result)break;

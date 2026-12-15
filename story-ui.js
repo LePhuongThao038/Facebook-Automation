@@ -28,7 +28,7 @@ function render(){
   cell(tr,state);
   const act=document.createElement('td');tr.append(act);
   button(act,'↑',()=>rpc('story-move',{id:s.id,dir:-1}),'Lên trên');button(act,'↓',()=>rpc('story-move',{id:s.id,dir:1}),'Xuống dưới');
-  if(!posted(s.id)&&!pending(s.id))button(act,'Chạy thử',()=>rpc('bot-story-schedule',{ids:[s.id],mode:'dry'}),'Làm tới trước nút Chia sẻ rồi bỏ bản nháp, không đăng');
+
   if(j?.state==='queued')button(act,'Hủy lịch',()=>rpc('bot-cancel',{jobId:j.id}));
   if(j&&['unknown','partial'].includes(j.state))button(act,'Đã thấy tin trên Facebook',()=>rpc('bot-story-confirm',{jobId:j.id}),'Chỉ bấm khi đã mở Facebook và thấy tin này');
   if(dry?.uiSnapshot)button(act,'Tải cấu trúc',async()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(dry.uiSnapshot,null,1)],{type:'application/json'}));a.download='story-ui-'+s.id.slice(0,8)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);});
@@ -51,7 +51,7 @@ $('st-add-links').onclick=()=>{const links=$('st-links').value.split(/\r?\n/).fl
 // 3.8.8: lấy tin từ một Google Docs (tab "Tin nổi bật" do Post Research ghi). Xin quyền Drive ngay trong lượt bấm
 // (sau khi chờ tải Docs thì Chrome không cho hỏi quyền nữa), rồi đọc Docs qua nền và lấy mọi dòng JSON desk.story/1.
 export function storyLinesFromHtml(html){const doc=new DOMParser().parseFromString(html,'text/html');const lines=[...doc.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6')].map(e=>e.textContent).join('\n').replace(/\u00a0/g,' ').replace(/[\u201c\u201d]/g,'"').split(/\n/);const out=[];for(const l of lines){if(!l.includes('desk.story/1'))continue;const a=l.indexOf('{'),b=l.lastIndexOf('}');if(a>=0&&b>a)out.push(l.slice(a,b+1));}return [...new Set(out)];}
-$('st-add-doc').onclick=()=>{const url=$('st-doc').value.trim();if(!/^https:\/\/docs\.google\.com\/document\/d\//.test(url))return say('st-feedback','Dán link Google Docs (docs.google.com/document/d/…).');
+$('st-add-doc').onclick=()=>{const docRe=/https:\/\/docs\.google\.com\/document\/d\/[^\s]+/;if(!$('st-doc').value.trim()){const m=$('st-links').value.match(docRe);if(m){$('st-doc').value=m[0];$('st-links').value=$('st-links').value.replace(m[0],'').trim();}}const url=$('st-doc').value.trim();if(!/^https:\/\/docs\.google\.com\/document\/d\//.test(url))return say('st-feedback','Dán link Google Docs (docs.google.com/document/d/…).');
  chrome.permissions.request({origins:['https://drive.google.com/*','https://drive.usercontent.google.com/*']}).then(ok=>{if(!ok)throw Error('Cần quyền đọc tệp của tin (Google Drive) để đăng.');say('st-feedback','Đang đọc Docs…');return rpc('fetch-doc',{url});})
  .then(({html})=>{const links=storyLinesFromHtml(html);if(!links.length)throw Error('Không thấy dòng tin nào (desk.story/1) trong Docs này. Nếu Docs có nhiều tab, dùng link có tab=… của tab "Tin nổi bật".');const bad=[];const good=links.filter(l=>{try{storyFromLink(l);return true;}catch{bad.push(l);return false;}});if(!good.length)throw Error('Các dòng tin trong Docs không hợp lệ.');return rpc('story-add',{items:good.map(link=>({link}))}).then(a=>[a,bad]);})
  .then(([a,bad])=>{say('st-feedback','Đã thêm '+a.length+' tin từ Docs.'+(bad.length?' Bỏ qua '+bad.length+' dòng lỗi.':''));return refresh();}).catch(e=>say('st-feedback',e.message));};

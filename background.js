@@ -366,6 +366,7 @@ async function handle(msg,sender){
   }catch(e){await lock(async()=>{const latest=await db(),q=latest.posts.find(x=>x.id===p.id);if(q){q.state='error';event(latest,q,'error',e.message);await write(latest);}});throw e;}finally{await releaseTransfers(transferOwner).catch(()=>{});}
  }
  if(msg.type==='export'){const d=await db();return {version:3,sources:d.sources,posts:d.posts,logs:d.logs,...(d.bot?{automation:{actor:d.bot.actor,jobs:d.bot.jobs.map(publicJob)}}:{})};}
+ if(msg.type==='clear-posts')return lock(async()=>{const d=await db();const busy=new Set((d.bot?.jobs||[]).filter(j=>!['success','failed','cancelled'].includes(j.state)&&!(j.state==='queued'&&!d.bot.enabled)).map(j=>j.postId));const before=d.posts.length;d.posts=d.posts.filter(p=>busy.has(p.id));const live=new Set(d.posts.map(p=>p.id));let cancelled=0;for(const j of d.bot?.jobs||[])if(j.state==='queued'&&!live.has(j.postId)){j.state='cancelled';j.error='Đã xóa dàn bài';cancelled++;}await write(d);return {removed:before-d.posts.length,kept:d.posts.length,cancelled};});
  if(msg.type==='delete-post')return lock(async()=>{const d=await db();assertEditable(d,msg.id);d.posts=d.posts.filter(p=>p.id!==msg.id);await write(d);return true;});
  throw Error('Yêu cầu không hợp lệ.');
 }

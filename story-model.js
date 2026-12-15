@@ -13,8 +13,8 @@ export function storyFromJson(value){
  if(j?.schema!=='desk.story/1')throw Error('JSON không phải desk.story/1 (Tin nổi bật của Post Research).');
  if(!['image','video'].includes(j.kind))throw Error('JSON Tin nổi bật: loại tin phải là image hoặc video.');
  let u;try{u=new URL(String(j.url||''));}catch{throw Error('JSON Tin nổi bật thiếu link tệp.');}
- const drive=u.hostname==='drive.google.com'&&/^\/file\/d\/[-\w]+/.test(u.pathname);
- if(u.protocol!=='https:'||!drive)throw Error('JSON Tin nổi bật phải trỏ tới tệp Google Drive (drive.google.com/file/d/…).');
+ const drive=u.hostname==='drive.google.com'&&/^\/file\/d\/[-\w]+/.test(u.pathname),fb=/(^|\.)fbcdn\.net$/.test(u.hostname);
+ if(u.protocol!=='https:'||!(drive||fb))throw Error('JSON Tin nổi bật phải trỏ tới tệp Google Drive hoặc link tệp Facebook (fbcdn.net).');
  const name=['Tin nổi bật',String(j.highlight||'').trim(),String(j.card||'').trim()].filter(Boolean).join(' · ').slice(0,120);
  return {kind:j.kind,media:[{type:j.kind,url:u.href,name}],name,source:String(j.source||'')};
 }
