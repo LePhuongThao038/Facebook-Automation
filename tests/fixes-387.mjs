@@ -27,14 +27,21 @@ const job=(id,dueOffset,extra={})=>({id,state:'queued',scheduleMode:'default',mi
  assert.equal(submitWaitMs(next,[prev,next],T0+600000+GAP-CLAIM_LEAD_MS),CLAIM_LEAD_MS);
  results.push('hàng chờ trễ: vẫn giữ tối thiểu 3 phút giữa hai lần đăng');
 }
-// Đăng ngay (giãn cách 60 giây) và hẹn giờ: không mở sớm.
+// Bài có lịch chuẩn bị sớm và chờ đúng mốc. Đăng ngay vẫn nhận việc theo giờ đến hạn.
 {
  const now=job('n',0,{scheduleMode:'now',minGapMs:60000});
  assert.equal(canClaim(now,[now],T0-1000),false);
  assert.equal(submitWaitMs(now,[now],T0),0);
  const manual=job('m',GAP,{scheduleMode:'manual',minGapMs:0});
- assert.equal(canClaim(manual,[manual],T0+GAP-10000),false);
- results.push('đăng ngay / hẹn giờ cụ thể: giữ nguyên hành vi cũ');
+ for(const scheduled of [manual,{...manual,scheduleMode:'explicit'},{...manual,scheduleMode:'default',minGapMs:60000}]){
+  assert.equal(canClaim(scheduled,[scheduled],T0+GAP-CLAIM_LEAD_MS-1),false);
+  assert.equal(canClaim(scheduled,[scheduled],T0+GAP-CLAIM_LEAD_MS),true);
+  assert.equal(submitWaitMs(scheduled,[scheduled],T0+GAP-10000),10000);
+  assert.equal(submitWaitMs(scheduled,[scheduled],T0+GAP),0);
+ }
+ const story={...manual,kind:'story'};
+ assert.equal(canClaim(story,[story],T0+GAP-10000),false);
+ results.push('bài hẹn giờ chuẩn bị trước 90 giây, chỉ bấm đúng mốc; Đăng ngay và Story nhận việc như trước');
 }
 // Caption là chữ giao diện.
 {

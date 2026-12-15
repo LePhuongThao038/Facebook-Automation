@@ -20,7 +20,7 @@ export async function facebookBot(action,payload={}){
  const all=(sel,root=document)=>[...root.querySelectorAll(sel)].filter(visible);
  const buttons=(root=document)=>all('button,[role="button"],input[type="submit"],input[type="button"]',root);
  const find=(patterns,root=document)=>{const matches=buttons(root).filter(e=>patterns.some(p=>p.test(label(e))));if(matches.length!==1)throw Error('Không xác định duy nhất nút: '+patterns.map(String).join(' / '));return matches[0];};
- const wait=async(fn,timeout=15000)=>{const start=Date.now();while(Date.now()-start<timeout){const r=fn();if(r)return r;await sleep(300);}throw Error('Facebook phản hồi quá chậm hoặc giao diện không khớp.');};
+ const wait=async(fn,timeout=15000)=>{const start=Date.now();while(Date.now()-start<timeout){const r=fn();if(r)return r;await sleep(150);}throw Error('Facebook phản hồi quá chậm hoặc giao diện không khớp.');};
  const inputValue=(e,value)=>{e.focus();if(e.isContentEditable){const range=document.createRange();range.selectNodeContents(e);const s=getSelection();s.removeAllRanges();s.addRange(range);if(!document.execCommand('insertText',false,value))throw Error('Không điền được nội dung.');}else{const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,value);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));}};
  const draftEditors=root=>{
   const editable=all('[contenteditable="true"]',root).filter(e=>!e.closest('[role="combobox"],[role="search"]'));
@@ -28,11 +28,13 @@ export async function facebookBot(action,payload={}){
   return named.length?named:editable;
  };
  const composerCandidates=()=>{
-  const found=all('[role="dialog"],dialog').filter(e=>/create (?:a )?post|tạo bài viết|tạo bài đăng/i.test(label(e)+' '+e.innerText)&&draftEditors(e).length===1);
+  const found=all('[role="dialog"],dialog').filter(e=>/create (?:a )?post|tạo bài viết|tạo bài đăng|创建帖子|创建贴文|建立貼文|发帖|發帖/i.test(label(e)+' '+e.innerText)&&draftEditors(e).length===1);
   return found.filter(e=>!found.some(other=>other!==e&&e.contains(other)));
  };
- const composer=()=>{const found=composerCandidates();if(found.length===1)return found[0];if(found.length)return null;const review=globalThis.__deskReviewComposer;return review?.jobId===payload.jobId&&review.token===payload.token&&visible(review.root)?review.root:null;};
- const publishName=e=>/^(?:post|publish|post now|publish now|đăng|đăng bài|đăng bài viết|đăng ngay|đăng bây giờ)$/i.test(label(e));
+ const composer=()=>{const finalReview=globalThis.__deskReviewComposer;if(finalReview?.reelUploadProofId&&finalReview.jobId===payload.jobId&&finalReview.token===payload.token&&hasReelUploadProof()&&finalReview.reelUploadProofId===globalThis.__deskMediaProof.id&&visible(finalReview.root)&&isReelSettings(finalReview.root))return finalReview.root;const found=composerCandidates();if(found.length===1)return found[0];if(found.length)return null;const review=globalThis.__deskReviewComposer;return review?.jobId===payload.jobId&&review.token===payload.token&&visible(review.root)?review.root:null;};
+ // 3.8.7: recognize the Vietnamese Reel review controls within the verified composer.
+ const reelFinalName=e=>/^(?:share reel|share|chia sẻ thước phim|chia sẻ reel|chia sẻ|分享短视频|分享快拍|分享|发表|發佈)$/i.test(label(e));
+ const publishName=e=>/^(?:post|publish|post now|publish now|publish reel|post reel|发布快拍|发布短视频|发布\s*Reels?|发布帖子|公开发布|发布贴文|發佈貼文|發表貼文|发布|發布|發佈|发表|發表|发帖|發帖|đăng reel|đăng thước phim|đăng|đăng bài|đăng bài viết|đăng ngay|đăng bây giờ)$/i.test(label(e));
  const disabled=e=>!!(e.disabled||e.matches(':disabled')||e.closest('[aria-disabled="true"],[inert],[aria-busy="true"]')||e.closest('fieldset[disabled]')||getComputedStyle(e).pointerEvents==='none');
  // 3.8.6: "bị che" chỉ được kết luận bằng hit-test ngay tại nút Đăng. Bản cũ coi mọi hộp
  // thoại khác giao với vùng soạn (chat Messenger, popover nằm dưới lớp phủ) là đang che,
@@ -50,7 +52,7 @@ export async function facebookBot(action,payload={}){
  };
  const publishSnapshot=root=>{
   if(!root)return {status:composerCandidates().length>1?'ambiguous-composer':'missing-composer',candidates:[]};
-  const matches=buttons(root).filter(e=>publishName(e)&&root.contains(e));
+  const matches=publishControls(root,globalThis.__deskReviewComposer?.root===root);
   const unique=matches.filter(e=>!matches.some(other=>other!==e&&e.contains(other)));
   const enabled=unique.filter(e=>!disabled(e));
   let cover='';if(enabled.length===1)cover=coveredBy(enabled[0]);
@@ -67,7 +69,7 @@ export async function facebookBot(action,payload={}){
  const audienceState=()=>{
   const root=composer();if(!root)return {mode:'unknown',label:'Không thấy hộp soạn'};
   const controls=audienceButtons(root);if(controls.length!==1)return {mode:'unknown',label:'Có '+controls.length+' nút đối tượng phù hợp'};
-  const names=audienceLabels(controls[0]).map(audienceValue);const publicLabel=names.find(value=>/^(?:public|công khai)$|^(?:post audience|audience|đối tượng(?: của bài viết)?|quyền riêng tư)\s*[:：·-]?\s*(?:public|công khai)$/i.test(value));
+  const names=audienceLabels(controls[0]).map(audienceValue);const publicLabel=names.find(value=>/^(?:public|công khai|公开)$|^(?:post audience|audience|đối tượng(?: của bài viết)?|quyền riêng tư)\s*[:：·-]?\s*(?:public|công khai|公开)$/i.test(value));
   const nonPublic=names.some(value=>/^(?:(?:your )?friends(?: except.*)?|only me|specific friends|custom|bạn bè(?: của bạn| ngoại trừ.*)?|chỉ mình tôi|bạn bè cụ thể|tùy chỉnh)$/i.test(value));
   return {mode:publicLabel&&!nonPublic?'public':'other',label:label(controls[0]),button:controls[0]};
  };
@@ -88,20 +90,88 @@ export async function facebookBot(action,payload={}){
  };
  const publishError=snapshot=>({ 'missing-composer':'Chưa xác định được hộp soạn đang hoạt động.', 'ambiguous-composer':'Có nhiều hộp soạn đang mở; chưa xác định được đúng bài.', 'missing-button':'Chưa thấy nút Post/Đăng trong đúng hộp soạn.', 'ambiguous-button':'Có nhiều nút Post/Đăng đang hoạt động trong hộp soạn.', 'disabled-button':'Đã tìm thấy nút Post/Đăng nhưng Facebook còn khóa nút.', 'blocking-dialog':'Có hộp thoại khác đang che bước đăng.' }[snapshot.status]||'Nút đăng chưa sẵn sàng.');
  const waitPublish=async(timeout=20000)=>{const start=Date.now();let snapshot;do{cancel();snapshot=publishSnapshot(composer());if(snapshot.status==='ready')return snapshot.button;if(snapshot.status==='ambiguous-button'||snapshot.status==='ambiguous-composer')break;await sleep(300);}while(Date.now()-start<timeout);throw Error(publishError(snapshot)+(snapshot.cover?' Lớp che: '+snapshot.cover+'.':'')+' Nhãn thấy: '+(snapshot.candidates.map(e=>e.label+(e.disabled?' [khóa]':'')).join(' / ')||'không có'));};
- const captionMatches=()=>{const root=composer();if(!root)return false;const edits=draftEditors(root);if(edits.length===1)return matches(edits[0],payload.text);const review=globalThis.__deskReviewComposer;return review?.root===root&&review.text===norm(payload.text)&&(!norm(payload.text)||norm(root.innerText).includes(norm(payload.text)));};
+ const captionMatches=()=>{const root=composer();if(!root)return false;const edits=draftEditors(root);if(edits.length===1)return matches(edits[0],payload.text);const review=globalThis.__deskReviewComposer,proof=globalThis.__deskMediaProof;return review?.root===root&&review.text===norm(payload.text)&&(!norm(payload.text)||norm(root.innerText).includes(norm(payload.text))||(isReelSettings(root)&&review.reelUploadProofId===proof?.id&&proof?.captionVerified===norm(payload.text)));};
+ const isReelSettings=dialog=>{
+  if(!dialog)return false;
+  const headings=norm(dialog.innerText);
+  const scheduling=/scheduling options|tùy chọn lên lịch|定时发布选项|排程選項|排期选项|安排发布时间|定时发布|发布选项/.test(headings);
+  const story=/share to story|chia sẻ lên tin|分享到快拍|分享到限时动态|分享到动态|分享到限時動態|分享到限時動態中/.test(headings);
+  const collaboration=/tag and collaborate|gắn thẻ và cộng tác|标记和协作|标记与协作|标记并协作|标记和合作|標註與協作|標註和協作/.test(headings);
+  const title=/^(?:reel details|reel settings|new reel|chi tiết thước phim|cài đặt thước phim|thước phim mới|chi tiết reel|cài đặt reel|reel mới|短视频详情|短视频设置|短片設定|短影片設定|快拍详情)$/i;
+  const reelTitle=title.test(label(dialog))||
+   all('h1,h2,[role="heading"]',dialog).some(heading=>title.test(norm(heading.textContent)));
+  const save=buttons(dialog).some(button=>/^(?:save|lưu|保存|儲存)$/i.test(label(button)));
+  return (scheduling&&story&&collaboration)||(save&&scheduling&&(story||collaboration))||
+   (reelTitle&&save&&(story||collaboration||/your reel is safe to publish/.test(headings)));
+ };
+ const hasReelUploadProof=()=>{
+  const proof=globalThis.__deskMediaProof;
+  return payload.expectedMedia?.length===1&&payload.expectedMedia[0]==='video'&&
+   proof?.jobId===payload.jobId&&proof?.token===payload.token&&
+   proof?.expected?.length===1&&proof.expected[0]==='video';
+ };
+ const publishControls=(root,reelTransition)=>{
+  if(!reelTransition||!hasReelUploadProof()||!isReelSettings(root))return buttons(root).filter(publishName);
+  return all('button,[role="button"],input[type="submit"],input[type="button"],[tabindex="0"],[role="link"]',root)
+   .filter(e=>e.closest('[role="dialog"],dialog')===root&&!e.closest('[contenteditable="true"]')&&
+    (publishName(e)||reelFinalName(e)||/^(?:post|publish|post reel|publish reel|发布|發佈|發帖|đăng|đăng reel)$/i.test(norm(e.innerText))));
+ };
+ const isReelEdit=dialog=>{
+  const title=/^(?:edit reel|编辑短视频|編輯短片|編輯短影片|编辑快拍|编辑\s*Reels?|編輯\s*Reels?|chỉnh sửa thước phim|chỉnh sửa reel)$/i;
+  if(title.test(label(dialog))||all('h1,h2,[role="heading"]',dialog).some(heading=>title.test(heading.textContent.trim())))return true;
+  const body=norm(dialog.innerText);
+  return /\bedit reel\b/.test(body)&&/trim video/.test(body)&&/closed captions/.test(body);
+ };
+ const advanceEditReel=async()=>{
+  const expected=payload.expectedMedia;
+  const proof=globalThis.__deskMediaProof;
+  if(expected?.length!==1||expected[0]!=='video'||!proof||proof.jobId!==payload.jobId||
+     proof.token!==payload.token||JSON.stringify(proof.expected)!==JSON.stringify(expected))return;
+  const edits=all('[role="dialog"],dialog').filter(isReelEdit);
+  if(edits.length!==1)return;
+  const edit=edits[0];
+  cancel();await checkActor();cancel();
+  const next=await wait(()=>{
+   cancel();
+   if(!visible(edit)||!isReelEdit(edit))throw Error('Màn Edit reel đã thay đổi trước khi bấm Next.');
+   const buttonsNext=buttons(edit).filter(b=>/^(?:next|下一步|继续|繼續|tiếp|tiếp theo|tiếp tục)$/i.test(label(b))&&!disabled(b));
+   const unique=buttonsNext.filter(b=>!buttonsNext.some(other=>other!==b&&b.contains(other)));
+   if(unique.length===1&&!coveredBy(unique[0]))return unique[0];
+  },15000);
+  botClick(next);
+  await wait(()=>{
+   cancel();
+   const roots=all('[role="dialog"],dialog').filter(dialog=>!isReelEdit(dialog)&&
+    (/(?:reel details|reel settings|publish reel|share reel|new reel|短视频详情|快拍详情|Reels?\s*详情|短视频设置|Reels?\s*设置|创建短视频|发布短视频|创建帖子|帖子设置|create (?:a )?post|post settings|review post|thước phim|tạo bài viết)/i.test(label(dialog))||isReelSettings(dialog))&&
+    publishControls(dialog,true).length>0);
+   const unique=roots.filter(dialog=>!roots.some(other=>other!==dialog&&dialog.contains(other)));
+   if(unique.length!==1)return false;
+   globalThis.__deskReviewComposer={jobId:payload.jobId,token:payload.token,text:norm(payload.text),root:unique[0],reelUploadProofId:proof.id};
+   return true;
+  },20000);
+ };
  const advancePublish=async()=>{
   const root=composer();if(!root)throw Error(publishError(publishSnapshot(root)));
   if(publishSnapshot(root).candidates.length)return;
-  const next=buttons(root).filter(e=>/^(?:next|tiếp|tiếp theo)$/i.test(label(e))&&!disabled(e));
+  const next=buttons(root).filter(e=>/^(?:next|下一步|继续|繼續|tiếp|tiếp theo|tiếp tục)$/i.test(label(e))&&!disabled(e));
   if(next.length!==1)return;
   assertMedia();if(!captionMatches())throw Error('Nội dung chưa khớp trước bước Tiếp theo.');cancel();await checkActor();cancel();
   const session={jobId:payload.jobId,token:payload.token,text:norm(payload.text)};
+  const reelProof=payload.expectedMedia?.length===1&&payload.expectedMedia[0]==="video"?globalThis.__deskMediaProof:null;
   globalThis.__deskReviewComposer=null;botClick(next[0]);
-  await wait(()=>{
-   const roots=all('[role="dialog"],dialog').filter(e=>/post settings|review post|cài đặt bài viết|xem lại bài viết|create (?:a )?post|tạo bài viết/i.test(label(e)+' '+e.innerText)&&buttons(e).some(publishName)&&(!session.text||norm(e.innerText).includes(session.text.slice(0,80))));
+  const outcome=await wait(()=>{
+   cancel();
+   if(payload.expectedMedia?.length===1&&payload.expectedMedia[0]==='video'&&
+      all('[role="dialog"],dialog').some(isReelEdit))return 'edit-reel';
+   const roots=all('[role="dialog"],dialog').filter(e=>{
+    if(reelProof&&isReelSettings(e))return publishControls(e,true).length>0;
+    return /post settings|review post|cài đặt bài viết|xem lại bài viết|create (?:a )?post|tạo bài viết|创建帖子|帖子设置|贴文设置|貼文設定|预览帖子|预览贴文|貼文預覽/i.test(label(e)+' '+e.innerText)&&
+     buttons(e).some(publishName)&&(!session.text||norm(e.innerText).includes(session.text.slice(0,80)));
+   });
    const unique=roots.filter(e=>!roots.some(other=>other!==e&&e.contains(other)));if(unique.length!==1)return;
-   globalThis.__deskReviewComposer={...session,root:unique[0]};return true;
+   globalThis.__deskReviewComposer={...session,root:unique[0],reelUploadProofId:isReelSettings(unique[0])?reelProof?.id:null};return 'review';
   },20000);
+  if(outcome==='edit-reel')await advanceEditReel();
   // Màn Tiếp theo vẫn phải còn đủ media (đếm lại, không so URL ảnh).
   assertMedia();
  };
@@ -127,12 +197,18 @@ export async function facebookBot(action,payload={}){
   const albumLabel=Math.max(0,...[...[root,...all('[aria-label]',root)].map(e=>e.getAttribute('aria-label')||''),...buttons(root).map(label)].map(text=>{const m=String(text).match(/(?:^|\s)(\d{1,3})\s*(?:photos|images|ảnh)(?:\s|$)|(?:ảnh\/video|photo\/video|photos\/videos)[,:]?\s*(?:đã thêm|added)\s*(\d{1,3})|^(?:edit all|chỉnh sửa tất cả|sửa tất cả)\s*\(?(\d{1,3})\)?/i);return m?Number(m[1]||m[2]||m[3]):0;}));
   // Ô cuối mang nhãn "+N" đã nằm trong N (log thật: 5 ô + "+2" = 6 ảnh, 5 ô + "+6" = 10 ảnh).
   const total=Math.max(images+videos+(extra?extra-1:0),albumLabel);
-  const loading=Boolean(all('[role="progressbar"]',root).length||/uploading|đang tải lên|processing video|đang xử lý video/i.test(root.innerText));
-  const error=all('[role="alert"]',root).some(e=>/failed|error|không thể|lỗi/i.test(e.innerText));
+  const loading=Boolean(all('[role="progressbar"]',root).length||/uploading|đang tải lên|processing video|đang xử lý video|正在上传|正在处理视频/i.test(root.innerText));
+  const error=all('[role="alert"]',root).some(e=>/failed|error|không thể|lỗi|失败|出错|无法/i.test(e.innerText));
   const wantedImages=expected.filter(t=>t==='image').length,wantedVideos=expected.filter(t=>t==='video').length;
   // Chỉ tải lên đúng số tệp của bài, nên thấy NHIỀU hơn là do Facebook vẽ trùng; thấy ÍT hơn mới là thiếu.
-  const ready=!loading&&!error&&total>=expected.length&&(expected.length>0||total===0);
-  return {ready,count:ready?expected.length:total,images:ready?wantedImages:images,videos:ready?wantedVideos:videos,total,signature:String(total),reason:`cần ${wantedImages} ảnh/${wantedVideos} video; thấy ${images} ảnh/${videos} video${extra?' +'+extra:''}${albumLabel?'; nhãn album '+albumLabel:''}; đang tải=${loading}; lỗi=${error}`};
+  const review=globalThis.__deskReviewComposer,proof=globalThis.__deskMediaProof;
+  const reelSettingsWithoutPreview=total===0&&expected.length===1&&wantedVideos===1&&
+   review?.root===root&&review.jobId===payload.jobId&&review.token===payload.token&&
+   Boolean(review.reelUploadProofId)&&review.reelUploadProofId===proof?.id&&isReelSettings(root);
+  const ready=!loading&&!error&&!/remove (?:the )?video|video removed|đã gỡ video/i.test(
+   all('[role="alert"],[role="status"]',root).map(e=>e.innerText).join(' '))&&
+   (reelSettingsWithoutPreview||total>=expected.length&&(expected.length>0||total===0));
+  return {ready,count:ready?expected.length:total,images:ready?wantedImages:images,videos:ready?wantedVideos:videos,total,reason:`cần ${wantedImages} ảnh/${wantedVideos} video; thấy ${images} ảnh/${videos} video${extra?' +'+extra:''}${albumLabel?'; nhãn album '+albumLabel:''}; đang tải=${loading}; lỗi=${error}`};
  };
  const assertMedia=()=>{
   if(!Array.isArray(payload.expectedMedia)||payload.expectedMedia.some(t=>!['image','video'].includes(t)))throw Error('Dừng an toàn: thiếu khai báo media của bài.');
@@ -159,7 +235,7 @@ export async function facebookBot(action,payload={}){
   const dt=new DataTransfer();dt.setData('text/plain',text);
   const ev=new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true});
   el.dispatchEvent(ev);
-  await sleep(350);
+  if(!matches(el,text))await sleep(350);
   if(!matches(el,text)){
    if(!el.isConnected)throw Error('Ô soạn đã thay đổi. Mở lại bài.');
    const range=document.createRange();range.selectNodeContents(el);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);document.execCommand('delete');el.focus();
@@ -188,7 +264,7 @@ export async function facebookBot(action,payload={}){
   const ignore='article,[role="article"],[role="dialog"],[role="navigation"],nav,[role="feed"]';
   const clean=v=>String(v||'').normalize('NFKC').replace(/[\u200b-\u200f]/g,'').replace(/\s+/g,' ').trim();
   const usable=v=>v&&v.length<=160&&!/^(facebook|home|trang chủ|notifications?|thông báo|profile|trang cá nhân)$/i.test(v);
-  const edit=all('button,[role="button"],a[href],span[tabindex],div[tabindex],span').find(e=>!e.closest(ignore)&&[label(e),e.innerText].some(v=>/^(chỉnh sửa trang cá nhân|edit profile)$/i.test(clean(v))));
+  const edit=all('button,[role="button"],a[href],span[tabindex],div[tabindex],span').find(e=>!e.closest(ignore)&&[label(e),e.innerText].some(v=>/^(chỉnh sửa trang cá nhân|edit profile|编辑个人主页|编辑个人资料)$/i.test(clean(v))));
   diag.reason=edit?'Đã thấy nút sửa, chưa đọc được tên.':'Không đọc được nút sửa trên tab này.';
   if(!edit&&!trustedRedirect)return null;
   const meta=clean(document.querySelector('meta[property="og:title"]')?.content||document.title).replace(/^\(\d+\)\s*/,'').replace(/\s*[|·–-]\s*Facebook$/i,'').trim();
@@ -211,17 +287,17 @@ export async function facebookBot(action,payload={}){
   const here=profile(location.href),want=profile(payload.actor.url);
   if(!want||here!==want||(!/^id:\d+$/.test(want)&&!/^\/[a-z0-9.]+$/i.test(want))){diag.uid='Trang đang mở không trùng nick đã liên kết.';return null;}
   const skip='article,[role="article"],[role="dialog"],[role="navigation"],nav,[role="feed"]';
-  const edit=all('button,[role="button"],a[href],span[tabindex],div[tabindex],span').find(e=>!e.closest(skip)&&[label(e),e.innerText].some(v=>/^(chỉnh sửa trang cá nhân|edit profile)$/.test(norm(v))));
+  const edit=all('button,[role="button"],a[href],span[tabindex],div[tabindex],span').find(e=>!e.closest(skip)&&[label(e),e.innerText].some(v=>/^(chỉnh sửa trang cá nhân|edit profile|编辑个人主页|编辑个人资料)$/.test(norm(v))));
   if(!edit){diag.uid='Đúng địa chỉ nick nhưng không thấy nút sửa trang: có thể đang đăng nhập nick khác.';return null;}
   return {name:payload.actor.name,url:new URL(payload.actor.url,location.origin).href,byUid:true};
  };
- const isComposerOpener=b=>!b.closest('[role=article],article,[role=dialog]')&&/^(what.s on your mind|(?:.*?ơi,?\s*)?bạn đang nghĩ gì|create (?:a )?post$|tạo bài viết(?: mới)?$)/i.test(label(b));
+ const isComposerOpener=b=>!b.closest('[role=article],article,[role=dialog]')&&/^(what.s on your mind|(?:.*?ơi,?\s*)?bạn đang nghĩ gì|create (?:a )?post$|tạo bài viết(?: mới)?$|分享新鲜事|分享新鮮事|你在想什么|创建帖子$|发帖$)/i.test(label(b));
  const identity=async()=>{
   const diag={};
   if(payload.verifiedSelfUrl&&location.href===payload.verifiedSelfUrl&&location.href===payload.actor?.url&&/^https:\/\/www\.facebook\.com\/profile\.php\?id=\d+$/.test(location.href))return payload.actor;
   const owner=readProfileHeader(false,diag);if(owner)return owner;
   const viaUid=ownerByUid(diag);if(viaUid)return viaUid;
-  const regions=all('[role="region"],section').filter(e=>!e.querySelector('article,[role="article"]')&&/create (?:a )?post|tạo bài viết/i.test((e.getAttribute('aria-label')||'')+' '+e.innerText));
+  const regions=all('[role="region"],section').filter(e=>!e.querySelector('article,[role="article"]')&&/create (?:a )?post|tạo bài viết|创建帖子|帖子设置|贴文设置|貼文設定|预览帖子|预览贴文|貼文預覽/i.test((e.getAttribute('aria-label')||'')+' '+e.innerText));
   let links=regions.flatMap(e=>all('a[href]',e)).filter(e=>/profile.php\?id=|facebook.com\/[^/?]+\/?$/.test(e.href)&&!e.href.includes('/stories/'));
   if(!links.length){const navs=all('[role="navigation"],nav').filter(e=>/facebook menu|menu facebook/i.test(e.innerText));links=navs.flatMap(e=>all('a[href]',e)).filter(e=>e.href.includes('/profile.php?id=')||/timeline|dòng thời gian/i.test(label(e)));}
   // The layout can omit the named region. Use links next to the composer opener.
@@ -271,6 +347,77 @@ export async function facebookBot(action,payload={}){
  const fail=e=>({ok:false,error:e.message,action,...(['check','commit','upload','upload-check','audience'].includes(action)?{uiDiagnostic:publishDiagnostic()}:{} )});
  try{
   if(/checkpoint|login/.test(location.pathname)||document.querySelector('input[name="pass"]'))throw Error('Facebook yêu cầu đăng nhập hoặc kiểm tra tài khoản.');
+  if(action.startsWith('share-')){
+   const source=canonical(payload.sourceUrl);
+   const dialogForSource=()=>all('[role="dialog"],dialog').find(dialog=>
+    /^(?:share|share post|share to (?:your )?feed|chia sẻ|chia sẻ bài viết|chia sẻ lên (?:bảng feed|bảng tin|trang cá nhân))$/i.test(dialog.getAttribute('aria-label')||dialog.querySelector('h1,h2,[role=heading]')?.textContent?.trim()||'')&&all('a[href]',dialog).some(link=>canonical(link.href)===source)&&draftEditors(dialog).length===1);
+   const composerReady=()=>{
+    const dialog=dialogForSource();
+    if(!dialog)return null;
+    const submit=buttons(dialog).filter(b=>/^(share|share now|share to feed|chia sẻ|chia sẻ ngay|chia sẻ lên bảng feed)$/i.test(label(b))&&!disabled(b));
+    return submit.length===1?{dialog,box:draftEditors(dialog)[0],button:submit[0]}:null;
+   };
+   const receipt=()=>all('[role="alert"],[role="status"],[aria-live="polite"],[aria-live="assertive"]')
+    .find(e=>/^(?:your post was shared|post shared|shared to your (?:feed|profile)|đã chia sẻ bài viết|bài viết của bạn đã được chia sẻ|đã chia sẻ lên trang cá nhân)(?:[.!]|$)/i.test(String(e.innerText||'').trim()));
+   if(action==='share-published'){
+    const notice=await wait(receipt,45000);
+    const link=all('a[href]',notice).map(a=>canonical(a.href)).find(url=>url&&url!==source);
+    return {ok:true,url:link||''};
+   }
+   if(!source||canonical(location.href)!==source)throw Error('Không mở đúng bài gốc cần chia sẻ.');
+   if(action==='share-open'){
+    await checkActor();
+    if(all('[role="dialog"],dialog').some(d=>draftEditors(d).length))throw Error('Facebook đang mở một bản nháp khác.');
+    const shareButton=await wait(()=>{
+     const candidates=buttons().filter(b=>/^(?:share|chia sẻ)(?: (?:post|bài viết)(?:\s|$)|$)/i.test(label(b))
+      &&!b.closest('[role="menu"],[role="dialog"]')&&!disabled(b));
+     return candidates.length===1&&candidates[0];
+    });
+    botClick(shareButton);
+    const selection=await wait(()=>{
+     const ready=composerReady();
+     if(ready)return {ready};
+     const options=all('button,[role="button"],[role="menuitem"]').filter(e=>
+      /^(?:share to (?:your )?feed|chia sẻ lên (?:bảng feed|bảng tin|trang cá nhân))$/i.test(label(e))&&!disabled(e));
+     return options.length===1&&{menu:options[0]};
+    },12000);
+    if(selection.menu)botClick(selection.menu);
+    const ready=selection.ready||await wait(composerReady,12000);
+    if(editorText(ready.box).trim())throw Error('Hộp chia sẻ đã có caption từ trước.');
+    if(payload.text)await fillText(ready.box,payload.text);
+    document.documentElement.dataset.facebookDeskJob=payload.jobId;
+    document.documentElement.dataset.facebookDeskToken=payload.token;
+    return {ok:true};
+   }
+   if(action==='share-commit'){
+    const check=()=>{
+     cancel();
+     if(globalThis.deskRestriction?.())throw Error(globalThis.deskRestriction());
+     const current=composerReady();
+     if(!current||editorText(current.box).replace(/\r/g,'').trim()!==String(payload.text||'').replace(/\r/g,'').trim()||receipt())throw Error('Không xác minh được bài gốc hoặc caption trong hộp chia sẻ.');
+     return current;
+    };
+    if(globalThis.__deskSubmitAttempt?.jobId===payload.jobId)throw Error('Lượt chia sẻ đã gửi thao tác.');
+    const deadline=Date.now()+300000;
+    while(Date.now()<deadline){
+     check();await checkActor();
+     const ids={jobId:payload.jobId,token:payload.token};
+     const permit=await chrome.runtime.sendMessage({type:'bot-permit',...ids,
+      mediaProof:{...ids,count:0,images:0,videos:0},audienceProof:{...ids,mode:'default'}});
+     if(!permit?.ok)throw Error(permit?.error||'Chưa được cấp quyền chia sẻ.');
+     if(permit.data?.waitMs){await sleep(Math.min(1000,permit.data.waitMs));continue;}
+     let ready;
+     try{ready=check();}
+     catch(error){await chrome.runtime.sendMessage({type:'bot-abort-before-click',...ids,reason:error.message}).catch(()=>{});throw error;}
+     globalThis.__deskSubmitAttempt=ids;
+     botClick(ready.button);
+     void chrome.runtime.sendMessage({type:'bot-clicked',...ids}).catch(()=>{});
+     return {ok:true};
+    }
+    throw Error('Chưa tới lượt chia sẻ.');
+   }
+   throw Error('Không rõ bước chia sẻ.');
+  }
   if(action==='edit-existing-text'){
    if(!canonical(location.href)||canonical(location.href)!==canonical(payload.url))throw Error('Sai liên kết bài đã đăng.');
    const roots=all('[role="article"],article,[role="dialog"]').filter(e=>norm(e.innerText).includes(norm(payload.before).slice(0,60))&&all('a[href]',e).some(a=>profile(a.href)===profile(payload.actor.url)&&norm(a.innerText)===norm(payload.actor.name)));
@@ -465,10 +612,17 @@ export async function facebookBot(action,payload={}){
     return {ok:true,prior:payload.resumePrior||[],actor,textReady,resumeMedia:globalThis.__deskUploadJob===payload.jobId};
    }
    const prior=[...new Set(all('a[href]').map(a=>canonical(a.href)).filter(Boolean))];
+   const fallbackOpeners=()=>buttons().filter(b=>/what.s on your mind|đang nghĩ gì|^create (a )?post$|^tạo bài viết( mới)?$|^write a post|^viết bài|^分享新鲜事|^你在想什么|^创建帖子$|^发帖$/i.test(label(b))&&!b.closest('[role=article],article,[role=dialog]')).slice(0,20);
    let opener;
-   try{opener=await wait(()=>{const choices=buttons().filter(isComposerOpener);return choices.length===1&&choices[0];},12000);}
+   try{opener=await wait(()=>{
+    const choices=buttons().filter(isComposerOpener);
+    if(choices.length===1)return choices[0];
+    if(choices.length)return null;
+    const fallback=fallbackOpeners();
+    return fallback.length===1?fallback[0]:null;
+   },12000);}
    catch{
-    const choices=buttons().filter(b=>/what.s on your mind|đang nghĩ gì|^create (a )?post$|^tạo bài viết( mới)?$|^write a post|^viết bài/i.test(label(b))&&!b.closest('[role=article],article,[role=dialog]')).slice(0,20);
+    const choices=fallbackOpeners();
     if(!choices.length)throw Error('Chưa thấy nút mở ô soạn.');
     const descriptions=choices.map(b=>label(b).slice(0,300));
     const index=choices.length===1?0:await aiIndex('composer',descriptions);
@@ -487,12 +641,13 @@ export async function facebookBot(action,payload={}){
    // 3.8.6: chọn ô tải trong hộp soạn, phát cả input+change; nếu Facebook không nhận trong
    // 10 giây thì thả tệp (drop) vào hộp soạn như kéo-thả. Không ném lỗi khi có nhiều ô tải.
    const root0=composer();if(!root0)throw Error('Không thấy hộp tạo bài khi tải media.');
+   globalThis.__deskUploadCaption=captionMatches()?{jobId:payload.jobId,token:payload.token,text:norm(payload.text)}:null;
    const accepts=(input,file)=>!input.accept||input.accept.split(',').some(v=>{v=v.trim().toLowerCase();return v===file.type||v===file.type.split('/')[0]+'/*'||(v.startsWith('.')&&file.name.toLowerCase().endsWith(v));});
    const fileInputs=scope=>[...scope.querySelectorAll('input[type="file"]')].filter(input=>!input.disabled&&(!input.accept||/image|video|\.(?:jpe?g|png|gif|webp|mp4|mov)/i.test(input.accept)));
    const usable=list=>list.filter(input=>(payload.files.length===1||input.multiple)&&payload.files.every(f=>accepts(input,f)));
    let inputs=usable(fileInputs(root0));
    if(!inputs.length){
-    const opener=buttons(root0).find(e=>/^(?:photo\/video|ảnh\/video|add photos?(?:\/| or )videos?|thêm ảnh(?:\/| hoặc )video)/i.test(label(e)));
+    const opener=buttons(root0).find(e=>/^(?:photo\/video|ảnh\/video|add photos?(?:\/| or )videos?|thêm ảnh(?:\/| hoặc )video|照片\s*[/／]\s*(?:视频|影片)|添加照片或视频|新增相片或影片|相片\s*[/／]\s*影片)/i.test(label(e)));
     if(opener){botClick(opener);await wait(()=>usable(fileInputs(composer()||root0)).length,6000).catch(()=>{});}
     inputs=usable(fileInputs(composer()||root0));if(!inputs.length)inputs=usable(fileInputs(document));
    }
@@ -502,10 +657,10 @@ export async function facebookBot(action,payload={}){
    const files=[];for(const f of payload.files){if(f.transferId){const record=globalThis.__deskStagedFiles?.get(f.transferId);if(!record||record.next!==f.chunks||record.size!==f.size)throw Error('Chưa chuyển đủ tệp '+f.name);files.push(new File(record.parts,f.name,{type:f.type}));}else files.push(new File([Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0))],f.name,{type:f.type}));}
    const transfer=()=>{const dt=new DataTransfer();for(const file of files)dt.items.add(file);return dt;};
    // Video: Facebook có thể chỉ hiện thanh tiến trình / "%" / thẻ video chưa có kích thước lúc đầu.
-   const started=()=>{const s=mediaState(payload.files.map(f=>f.type.split('/')[0]));const root=composer();if(root&&[...root.querySelectorAll('img,video')].some(e=>!e.closest('[contenteditable="true"]')&&(e.tagName==='VIDEO'||((e.currentSrc||e.src)&&!before.has(e.currentSrc||e.src)&&e.getBoundingClientRect().width>=48))))return true;if(root&&/\b\d{1,3}\s?%/.test(root.innerText))return true;return s.total>0||/uploading|đang tải lên|processing video|đang xử lý video/i.test(composer()?.innerText||'')||all('[role="progressbar"]',composer()||document).length>0;};
+   const started=()=>{const s=mediaState(payload.files.map(f=>f.type.split('/')[0]));const root=composer();if(root&&[...root.querySelectorAll('img,video')].some(e=>!e.closest('[contenteditable="true"]')&&(e.tagName==='VIDEO'||((e.currentSrc||e.src)&&!before.has(e.currentSrc||e.src)&&e.getBoundingClientRect().width>=48))))return true;if(root&&/\b\d{1,3}\s?%/.test(root.innerText))return true;return s.total>0||/uploading|đang tải lên|processing video|đang xử lý video|正在上传|正在处理视频/i.test(composer()?.innerText||'')||all('[role="progressbar"]',composer()||document).length>0;};
    if(inputs.length){const input=inputs[0];input.files=transfer().files;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));}
    const firstWait=payload.files.some(f=>f.type.startsWith('video/'))?25000:12000;
-   let took=await wait(started,firstWait).then(()=>true,()=>false);
+   let took=inputs.length>0&&await wait(started,firstWait).then(()=>true,()=>false);
    if(!took){
     const target=(()=>{try{return editor();}catch{return composer()||root0;}})();
     const dt=transfer();for(const type of ['dragenter','dragover','drop'])target.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt}));
@@ -514,15 +669,17 @@ export async function facebookBot(action,payload={}){
    if(!took)throw Error('Facebook không nhận tệp media (đã thử ô tải '+inputs.length+' và kéo-thả). Bot chưa đăng.');
    for(const f of payload.files)if(f.transferId)globalThis.__deskStagedFiles?.delete(f.transferId);
    }
-   // Confirm stable attachment previews. The check and commit steps validate the publish UI.
-   let stable=0,last='',diagnostic='';const start=Date.now();while(Date.now()-start<(payload.files.some(f=>f.type.startsWith('video/'))?900000:120000)){await sleep(1000);cancel();const root=composer();if(!root)throw Error('Hộp soạn bị đóng khi tải media.');
-    if(all('[role="alert"]',root).some(e=>/failed|error|không thể|lỗi/i.test(e.innerText)))throw Error('Facebook báo lỗi tải media.');
+   // Once the previews are ready, check and commit revalidate them before clicking Post.
+   const videoUpload=payload.files.some(f=>f.type.startsWith('video/'));
+   let diagnostic='';const start=Date.now();while(Date.now()-start<(videoUpload?900000:120000)){cancel();const root=composer();if(!root)throw Error('Hộp soạn bị đóng khi tải media.');
+    if(all('[role="alert"]',root).some(e=>/failed|error|không thể|lỗi|失败|出错|无法/i.test(e.innerText)))throw Error('Facebook báo lỗi tải media.');
     const expected=payload.files.map(f=>f.type.split('/')[0]),snapshot=mediaState(expected);
-    stable=snapshot.ready&&snapshot.signature===last?stable+1:0;last=snapshot.signature;diagnostic=snapshot.reason;
-    if(snapshot.ready&&stable>=2){
-     const proof={id:crypto.randomUUID(),jobId:payload.jobId,token:payload.token,expected,count:snapshot.count};globalThis.__deskMediaProof=proof;
+    diagnostic=snapshot.reason;
+    if(snapshot.ready){
+     const proof={id:crypto.randomUUID(),jobId:payload.jobId,token:payload.token,expected,count:snapshot.count};const checked=globalThis.__deskUploadCaption;if(checked?.jobId===payload.jobId&&checked.token===payload.token)proof.captionVerified=checked.text;globalThis.__deskMediaProof=proof;
      document.documentElement.dataset.facebookDeskMedia=JSON.stringify({jobId:payload.jobId,count:snapshot.count});return {ok:true,count:snapshot.count,proofId:proof.id};
     }
+    await sleep(videoUpload?750:250);
    }throw Error('Chưa xác minh đủ media tải xong ['+diagnostic+']. Bot chưa đăng; kiểm tra tab Facebook.');
   }
   if(action==='pick'){
@@ -564,6 +721,7 @@ export async function facebookBot(action,payload={}){
    return {ok:true,selected:chosenLabel,id:chosen.id||'',field:type};
   }
   if(action==='check'){
+   await advanceEditReel();
    // Tab vừa được đưa lên lại có thể cần vài giây để Facebook vẽ lại ảnh xem trước.
    if((payload.expectedMedia||[]).length)await wait(()=>mediaState(payload.expectedMedia).ready,20000).catch(()=>{});
    assertMedia();checkAudiencePolicy();
@@ -576,7 +734,7 @@ export async function facebookBot(action,payload={}){
    assertMedia();checkAudiencePolicy();
    if(!captionMatches())throw Error('Nội dung đã thay đổi; dừng trước khi đăng.');
    let root=composer();for(const entry of payload.applied||[])if(!norm(root.innerText).includes(norm(entry.selected)))throw Error('Thông số chưa được áp dụng: '+entry.selected);
-   let b=await waitPublish();
+   let b;
    if(globalThis.__deskSubmitAttempt?.jobId===payload.jobId&&globalThis.__deskSubmitAttempt.token===payload.token)throw Error('Lượt này đã gửi thao tác bấm Đăng; không bấm lần hai.');
    let permission;const permitStart=Date.now();
    do{
@@ -590,7 +748,7 @@ export async function facebookBot(action,payload={}){
    }while(permission?.data?.waitMs);
    if(!permission?.ok)throw Error(permission?.error||'Bot đã dừng hoặc lượt đăng đã được sử dụng.');
    const noticeLinks=()=>Array.from(document.querySelectorAll('[role="alert"] a[href],[role="status"] a[href],[aria-live="polite"] a[href],[aria-live="assertive"] a[href]'))
-    .filter(a=>!a.closest('article,[role="article"]')&&/^(view|view post|see post|view your post|xem|xem bài viết|xem bài viết của bạn)$/i.test(label(a)))
+    .filter(a=>!a.closest('article,[role="article"]')&&/^(view|view post|see post|view your post|查看帖子|查看你的帖子|xem|xem bài viết|xem bài viết của bạn)$/i.test(label(a)))
     .map(a=>canonical(a.href)).filter(url=>url.startsWith('https://')&&!url.includes('/photo.php?'));
    const before=new Set(noticeLinks());
    const receipt={jobId:payload.jobId,links:new Set()};
@@ -632,7 +790,7 @@ export async function facebookBot(action,payload={}){
    const close=buttons(root).filter(e=>/^(?:đóng|close|đóng hộp thoại.*|close (?:the )?(?:composer|dialog).*)$/i.test(label(e)));
    if(!close.length)throw Error('Không thấy nút Đóng của hộp soạn để bỏ bản nháp.');
    botClick(close[0]);
-   const leave=/^(?:bỏ|bỏ qua|loại bỏ|discard|leave|rời khỏi|bỏ bài viết|discard post|không lưu|don.t save)$/i;
+   const leave=/^(?:bỏ|bỏ qua|loại bỏ|discard|leave|rời khỏi|bỏ bài viết|discard post|không lưu|don.t save|放弃|放弃帖子|不保存)$/i;
    const deadline=Date.now()+15000;
    while(Date.now()<deadline){
     await sleep(400);
@@ -647,12 +805,12 @@ export async function facebookBot(action,payload={}){
   // bản cũ chuyển tab sang trang cá nhân để tìm link sau 12 giây, cắt ngang album/video còn đang gửi.
   if(action==='published'){
    cancel();const start=Date.now(),limit=Math.max(15000,Math.min(900000,Number(payload.timeoutMs)||120000));let closed=0;
-   const failure=/không thể đăng|chưa thể đăng|không đăng được|couldn.t (?:be )?(?:post|share)|can.t (?:post|share)|something went wrong|đã xảy ra lỗi|có lỗi xảy ra/i;
+   const failure=/không thể đăng|chưa thể đăng|không đăng được|couldn.t (?:be )?(?:post|share)|can.t (?:post|share)|something went wrong|đã xảy ra lỗi|có lỗi xảy ra|无法发布|发布失败|发送失败|出了点问题/i;
    while(Date.now()-start<limit){
     const restriction=globalThis.deskRestriction?.();if(restriction)throw Error(restriction);
     const alert=all('[role="alert"],[role="alertdialog"],[role="dialog"]').find(e=>failure.test(e.innerText||''));
     if(alert)throw Error('Facebook báo lỗi sau khi bấm Đăng: '+String(alert.innerText||'').replace(/\s+/g,' ').slice(0,160));
-    const review=globalThis.__deskReviewComposer;const busy=all('[role="dialog"],[role="status"],[role="alert"],[aria-live]').some(e=>/đang đăng|đang tải lên|đang xử lý video|posting|uploading|processing video/i.test(e.innerText||'')||(e.matches('[role="dialog"]')&&e.querySelector('[role="progressbar"]')));const open=busy||composerCandidates().length>0||Boolean(review?.root&&visible(review.root));
+    const review=globalThis.__deskReviewComposer;const busy=all('[role="dialog"],[role="status"],[role="alert"],[aria-live]').some(e=>/đang đăng|đang tải lên|đang xử lý video|posting|uploading|processing video|(?:your )?reel is being processed|正在发布|正在上传|正在处理视频/i.test(e.innerText||'')||(e.matches('[role="dialog"]')&&e.querySelector('[role="progressbar"]')));const open=busy||composerCandidates().length>0||Boolean(review?.root&&visible(review.root));
     closed=open?0:closed+1;
     if(closed>=4)return {ok:true,published:true,waitedMs:Date.now()-start};
     await sleep(500);

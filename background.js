@@ -1,3 +1,4 @@
+import {CLAIM_LEAD_MS} from './posting-plan.js';
 import {apiConfig,keyMatches} from './ai-provider.js';
 import {audienceService} from './audience-service.js';
 import {commentReviewService} from './comment-review-service.js';
@@ -265,7 +266,7 @@ async function handle(msg,sender){
   const d=await db(),unresolved=(d.lastCSVImport?.entries||[]).filter(e=>e.published&&!e.matched);
   if(unresolved.length)throw Error('Còn '+unresolved.length+' bài CSV xác nhận đã đăng nhưng chưa ghép được. Mở Báo cáo lịch sử, chọn bài tương ứng trước khi tiếp tục để tránh đăng trùng.');
  }
- if(msg.type==='runner-claim'){const {deskBotSummary:s}=await chrome.storage.local.get('deskBotSummary');if(s&&(!s.enabled||s.active||s.nextDue===null||s.nextDue>Date.now()))return null;}
+ if(msg.type==='runner-claim'){const {deskBotSummary:s}=await chrome.storage.local.get('deskBotSummary');if(s&&(!s.enabled||s.active||s.nextDue===null||s.nextDue>Date.now()+CLAIM_LEAD_MS))return null;}
  if(msg.type?.startsWith('bot-')||msg.type?.startsWith('runner-'))return automation.handle(msg,sender);
  if(['ai','post-update','schedule','cancel-schedule','confirm-post','prepare','delete-post'].includes(msg.type)){const current=await db();if(current.bot?.jobs.some(j=>j.postId===msg.id&&!['success','failed','cancelled'].includes(j.state)))throw Error('Bài đã vào hàng chờ bot hoặc cần đối soát. Hủy lượt chưa chạy hoặc đối soát trước khi sửa/xóa/thao tác thủ công.');}
  // 3.8.7-story: vùng ĐĂNG STORY (tách khỏi bài viết). Chỉ bảng điều khiển được thêm/xóa/sắp xếp tin.
@@ -354,7 +355,7 @@ async function handle(msg,sender){
  if(msg.type==='cancel-schedule')return lock(async()=>{const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(p?.state==='scheduled'){p.state='draft';p.schedule='';p.reminded=false;event(d,p,'cancelled','Đã hủy lịch nhắc.');await write(d);}return true;});
  if(msg.type==='confirm-post')return lock(async()=>{const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(!p)throw Error('Không tìm thấy bài.');const url=fbUrl(msg.url);const u=new URL(url);if(u.pathname==='/'||!(/\/posts\/|\/permalink\/|\/videos\/|\/reel\/|\/share\//.test(u.pathname)||u.searchParams.has('story_fbid')||u.searchParams.has('fbid')))throw Error('Dán liên kết bài đăng cụ thể, không phải trang cá nhân.');if(p.state==='success')throw Error('Bài đã được xác nhận trước đó.');p.state='success';p.postUrl=url;event(d,p,'success','Người dùng xác nhận đã đăng; chưa xác minh tự động.',url);await write(d);return true;});
  if(msg.type==='prepare'){
-  const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(!p||p.state==='success')throw Error('Bài không hợp lệ hoặc đã đăng.');if(p.mediaReadError||(p.sourceImageCount||0)>(p.media||[]).filter(m=>m.type==='image').length)throw Error('Ảnh đọc từ Docs chưa đầy đủ. Đọc lại nguồn trước khi đăng.');const tab=await chrome.tabs.get(msg.tabId);fbUrl(tab.url);
+  const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(!p||p.state==='success')throw Error('Bài không hợp lệ hoặc đã đăng.');if(p.sourceKind==='share')throw Error('Mở bài gốc và dùng Chia sẻ trên Facebook.');if(p.mediaReadError||(p.sourceImageCount||0)>(p.media||[]).filter(m=>m.type==='image').length)throw Error('Ảnh đọc từ Docs chưa đầy đủ. Đọc lại nguồn trước khi đăng.');const tab=await chrome.tabs.get(msg.tabId);fbUrl(tab.url);
   if(p.captionNameFilter?.status==='blocked')throw Error(p.captionNameFilter.message);
   const transferOwner='manual:'+crypto.randomUUID();
   try{const files=[];let total=0;for(const [i,m] of p.media.entries()){const f=await mediaFile(m,i,{owner:transferOwner});total+=f.size;if(total>POST_LIMIT_MB*1024*1024)throw Error('Tổng media vượt '+POST_LIMIT_MB+' MB.');files.push(f);}

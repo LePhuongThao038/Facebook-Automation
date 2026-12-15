@@ -10,7 +10,21 @@ import {createStoryJob} from './story-model.js';
 import {planningInput,needsScheduleAI,directPlan,validatePlan,assignSlots,canClaim,submitWaitMs,advanceDefaultQueue,DEFAULT_INTERVAL_MINUTES,DEFAULT_GAP_MS,DEFAULT_JITTER_SECONDS,jitterSeconds,jitterOffsetMs} from './posting-plan.js';
 export function createAutomation({db,write,lock,event,mediaFile,mediaChunk,mediaRelease,planAI,chooseAI}){
  const transfers=new Map();
+ let prefetched=null;
+ const mediaOwner=j=>j.id+':'+j.token;
+ function clearPrefetch(entry=prefetched){
+  if(!entry)return;
+  if(prefetched===entry)prefetched=null;
+  entry.controller.abort();
+  return entry.done.then(()=>mediaRelease(entry.owner)).catch(()=>{});
+ }
+ async function probeVideoCaption(video,signal){
+  const r=await fetch('http://127.0.0.1:47833/probe',{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json'},body:JSON.stringify({schema:'desk.media/1',kind:video.manifest.kind==='reel'?'reel':'video',sourceUrl:video.manifest.sourceUrl}),signal});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  return r.json();
+ }
  async function pause(){
+  void clearPrefetch();
   const interrupted=await lock(async()=>{const d=await db(),b=bot(d);b.enabled=false;b.pauseReason='Đã dừng. Bài chưa gửi được giữ trong hàng chờ.';const interrupted=[];
    for(const j of b.jobs.filter(j=>['running','verifying'].includes(j.state))){interrupted.push({tabId:j.facebookTabId,id:j.id,token:j.token});j.pauseRequestedAt=new Date().toISOString();if(j.submittedAt)continue;transfers.get(j.id)?.abort();j.resumeFacebookTabId=j.facebookTabId;j.resumeDraftText=j.post.text;j.token=crypto.randomUUID();j.state='queued';j.stage='paused';j.runnerTabId=null;const p=d.posts.find(p=>p.id===j.postId);if(p)p.state='queued';}
    await write(d);return interrupted;});
@@ -179,12 +193,10 @@ export function createAutomation({db,write,lock,event,mediaFile,mediaChunk,media
     const previous=b.jobs.find(j=>j.postId===post.id&&!['failed','cancelled'].includes(j.state));
     if(previous && previous.state!=='queued')throw Error('Bài đang xử lý hoặc đã đăng.');
     const now=Date.now(), dryRun=msg.mode==='dry', instant=msg.mode==='now'||dryRun;
-    const gap=instant?60000:0;
-    const last=Math.max(0,...b.jobs.filter(j=>j!==previous && j.scheduleMode==='now' && ['queued','running','verifying'].includes(j.state)).map(j=>Date.parse(j.dueAt)),...b.jobs.map(j=>Date.parse(j.submittedAt)||0));
-    const due=instant?Math.max(now,last+gap):Date.parse(msg.dueAt);
+    const due=instant?now:Date.parse(msg.dueAt);
     if(!Number.isFinite(due)||(!instant&&due<=now))throw Error('Chọn ngày giờ trong tương lai.');
     const j=previous||createJob({...post,time:''},{target:actor.url},actor,b.jobs);
-    Object.assign(j,{dueAt:new Date(due).toISOString(),backdate:false,requestedTime:null,minGapMs:gap,scheduleMode:instant?'now':'manual',cardScheduled:true,dryRun});
+    Object.assign(j,{dueAt:new Date(due).toISOString(),backdate:false,requestedTime:null,minGapMs:0,scheduleMode:instant?'now':'manual',cardScheduled:true,dryRun});
     if(!previous)b.jobs.push(j);
     if(!b.enabled){b.cardsOnly=true;for(const other of b.jobs)if(other!==j)other.cardScheduled=false;}
     b.enabled=true;b.actor=actor;b.plan=null;post.state='queued';
@@ -261,7 +273,11 @@ export function createAutomation({db,write,lock,event,mediaFile,mediaChunk,media
    const video=(j0.post.media||[]).find(m=>m.type==='video'&&m.manifest?.sourceUrl),wrong=j0.post.captionSuspect||j0.post.text;
    if(!video)throw Error('Caption nguồn ghi nhầm "'+wrong+'" và bài không có link video để đọc lại caption.');
    let info;
-   try{const r=await fetch('http://127.0.0.1:47833/probe',{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json'},body:JSON.stringify({schema:'desk.media/1',kind:video.manifest.kind==='reel'?'reel':'video',sourceUrl:video.manifest.sourceUrl}),signal:AbortSignal.timeout(90000)});if(!r.ok)throw Error('HTTP '+r.status);info=await r.json();}
+   try{
+    const cached=prefetched;
+    if(cached?.owner===mediaOwner(j0)&&cached.signature===JSON.stringify(j0.post.media)&&cached.caption)info=await cached.caption;
+    if(!info?.captionKnown)info=await probeVideoCaption(video,AbortSignal.timeout(90000));
+   }
    catch(error){throw Error('Caption nguồn ghi nhầm "'+wrong+'"; chưa đọc lại được caption qua Media Bridge ('+error.message+'). Bấm Start Video rồi chạy lại bài.');}
    if(!info?.captionKnown)throw Error('Caption nguồn ghi nhầm "'+wrong+'"; Media Bridge chưa đọc được caption công khai của video. Sửa caption trong Docs rồi chạy lại.');
    return lock(async()=>{const d=await db(),j=job(d,msg.jobId);
@@ -278,13 +294,49 @@ export function createAutomation({db,write,lock,event,mediaFile,mediaChunk,media
    });
   }
   if(msg.type==='runner-touch'||msg.type==='runner-progress')return lock(async()=>{const d=await db(),b=bot(d),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id||!active(j))throw Error('Lượt chạy không còn hiệu lực.');j.heartbeatAt=new Date().toISOString();if(msg.type==='runner-progress'){j.stage=String(msg.stage||'').slice(0,80);if(msg.facebookTabId){const t=await chrome.tabs.get(msg.facebookTabId);fbUrl(t.url);j.facebookTabId=msg.facebookTabId;}if(msg.evidence){j.evidence.push(msg.evidence);if(msg.evidence.type==='media'&&msg.evidence.count===(j.expectedMedia||j.post.media).length&&typeof msg.evidence.proofId==='string')j.mediaProofId=msg.evidence.proofId;}if(msg.prior)j.prior=msg.prior;}await write(d);return {enabled:b.enabled,submitted:!!j.submittedAt};});
+  if(msg.type==='runner-prefetch'){
+   const d=await db(),b=bot(d);
+   if(!b.enabled||!b.runnerTabId||sender.tab?.id!==b.runnerTabId)return false;
+   if(prefetched&&b.jobs.some(j=>mediaOwner(j)===prefetched.owner&&active(j)))return true;
+   const next=b.jobs.filter(j=>j.state==='queued'&&runnable(b,j)&&!(j.attempt>1&&j.lastFailure)&&j.kind!=='story'&&j.post?.sourceKind!=='share'&&['default','manual','explicit'].includes(j.scheduleMode))
+    .sort((a,b)=>Date.parse(a.dueAt)-Date.parse(b.dueAt))[0];
+   const signature=JSON.stringify(next?.post?.media||[]);
+   if(prefetched){
+    if(next&&prefetched.owner===mediaOwner(next)&&prefetched.signature===signature&&Date.now()-prefetched.startedAt<45*60000)return true;
+    await clearPrefetch();
+    return false;
+   }
+   if(!next?.post?.media?.length||next.post.missingVideo)return false;
+   const controller=new AbortController(),owner=mediaOwner(next);
+   const entry={owner,signature,controller,startedAt:Date.now(),files:[]};
+   const timer=setTimeout(()=>controller.abort(),900000);
+   let load=Promise.resolve();
+   for(const [index,media] of next.post.media.entries()){
+    load=load.then(()=>controller.signal.aborted?null:mediaFile(media,index,{signal:controller.signal,owner})).catch(()=>null);
+    entry.files.push(load);
+   }
+   const video=next.post.media.find(m=>m.type==='video'&&m.manifest?.sourceUrl);
+   if(next.post.captionSuspect&&video)entry.caption=probeVideoCaption(video,AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])).catch(()=>null);
+   entry.done=Promise.all([load,entry.caption]).finally(()=>clearTimeout(timer));
+   prefetched=entry;
+   await entry.done;
+   return true;
+  }
   if(msg.type==='runner-media-chunk'||msg.type==='runner-media-release'){
    const d=await db(),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id)throw Error('Bot đã dừng.');
-   const owner=j.id+':'+j.token;if(msg.type==='runner-media-release')return mediaRelease(owner);
+   const owner=j.id+':'+j.token;if(msg.type==='runner-media-release')return prefetched?.owner===owner?clearPrefetch():mediaRelease(owner);
    if(!bot(d).enabled||j.state!=='running')throw Error('Bot đã dừng.');return mediaChunk(msg.transferId,msg.index,owner);
   }
   if(msg.type==='runner-media'){
-   const d=await db(),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id||!bot(d).enabled||j.state!=='running')throw Error('Bot đã dừng.');const m=j.post.media[msg.index];if(!m)throw Error('Media không tồn tại.');const controller=new AbortController();transfers.set(j.id,controller);const timer=setTimeout(()=>controller.abort(),900000);try{return await mediaFile(m,msg.index,{signal:controller.signal,owner:j.id+':'+j.token});}finally{clearTimeout(timer);if(transfers.get(j.id)===controller)transfers.delete(j.id);}
+   const d=await db(),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id||!bot(d).enabled||j.state!=='running')throw Error('Bot đã dừng.');const m=j.post.media[msg.index];if(!m)throw Error('Media không tồn tại.');
+   const cached=prefetched;
+   if(cached?.owner===mediaOwner(j)&&cached.signature===JSON.stringify(j.post.media)){
+    const file=await cached.files[msg.index];
+    const current=await db(),fresh=job(current,msg.jobId);
+    if(!bot(current).enabled||fresh.state!=='running'||fresh.token!==msg.token||fresh.runnerTabId!==sender.tab?.id)throw Error('Bot đã dừng.');
+    if(prefetched===cached&&file&&cached.signature===JSON.stringify(fresh.post.media))return file;
+   }
+   const controller=new AbortController();transfers.set(j.id,controller);const timer=setTimeout(()=>controller.abort(),900000);try{return await mediaFile(m,msg.index,{signal:controller.signal,owner:j.id+':'+j.token});}finally{clearTimeout(timer);if(transfers.get(j.id)===controller)transfers.delete(j.id);}
   }
   if(msg.type==='runner-finish')return lock(async()=>{const d=await db(),b=bot(d),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id||!active(j))throw Error('Lượt chạy không còn hiệu lực.');let state=msg.result.state;
    // 3.8.6: lỗi xảy ra TRƯỚC khi bấm Đăng (chưa có submittedAt) được tự thử lại 1 lần với tab mới.

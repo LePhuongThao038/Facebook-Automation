@@ -67,5 +67,18 @@ const about=(owner,active,panel)=>'<div role="main"><div><div><div role="tablist
  await c2.close();
  results.push('Trang ảnh "Ảnh này nằm trong một bài viết": lấy link bài gốc (bỏ tham số theo dõi); ảnh đứng riêng thì giữ nguyên');
 }
+// 4) 3.8.8: chữ giao diện khác ("is from a post", "thuộc một bài viết") vẫn tìm ra bài gốc; chữ đó không phải caption.
+for(const [url,notice,label] of [['11','This photo is from a post.','View post'],['12','Ảnh này thuộc một bài viết.','Xem bài viết'],['13','Ảnh này nằm trong một bài viết.','']]){
+ const {p,ctx}=await page('https://www.facebook.com/photo/?fbid='+url,'<div role="main"><img src="x.jpg"></div><div role="complementary"><span>'+notice+'</span><a href="https://www.facebook.com/23dotatv/posts/pfbid0abc?__cft__[0]=x">'+label+'</a></div>');
+ assert.equal(await p.evaluate(code=>(0,eval)('('+code+')')(),fn('recovery.js','photoParentPost')),'https://www.facebook.com/23dotatv/posts/pfbid0abc',notice);
+ await ctx.close();
+}
+{
+ const {p,ctx}=await page('https://www.facebook.com/photo/?fbid=14','<div role="main"><img src="x.jpg"></div>');
+ await p.addScriptTag({content:src('caption.js')});
+ assert.equal(await p.evaluate(()=>[researchCaption.isNotice('This photo is from a post.'),researchCaption.isNotice('Ảnh này nằm trong một bài viết.'),researchCaption.isNotice('Nhớ thời sinh viên'),researchCaption.choose({text:'This photo is from a post.'},null).text].join('|')),'true|true|false|');
+ await ctx.close();
+}
+results.push('3.8.8: trang ảnh đổi chữ ("is from a post", "thuộc một bài viết") vẫn tìm ra bài gốc; chữ giao diện không thành caption');
 await browser.close();
 console.log('PASS research-profile-0226');for(const x of results)console.log(' ✓',x);

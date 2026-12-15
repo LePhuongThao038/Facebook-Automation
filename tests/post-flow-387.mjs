@@ -110,5 +110,87 @@ try{
   assert.equal(wrong.ok,false);assert.match(wrong.error,/không phải nick đang đăng nhập/);
   await ctx.close();results.push('liên kết tự động: trang tên rút gọn -> UID từ phiên đăng nhập, tên từ ảnh đại diện; trang UID khác -> từ chối');
  }
+ {
+  const {p,ctx}=await composer();
+  try{
+   await p.evaluate(()=>{
+    document.documentElement.lang='zh-Hans';
+    const root=document.querySelector('[role="dialog"]');
+    root.setAttribute('aria-label','创建帖子');
+    root.querySelector('h2').textContent='创建帖子';
+    const post=root.querySelector('[role="button"]');
+    post.setAttribute('aria-label','发帖');
+    post.textContent='发帖';
+    post.onclick=()=>{globalThis.clickedPost=true;};
+   });
+   const result=await run(p,'check',{audience:'default'});
+   assert.equal(result.ok,true,result.error);
+   assert.equal(result.uiDiagnostic.status,'ready');
+   assert.equal(await p.evaluate(()=>Boolean(globalThis.clickedPost)),false);
+  }finally{await ctx.close();}
+  results.push('zh-Hans: nhận đúng nút 发帖 của bài thường và dừng trước khi bấm');
+ }
  console.log('PASS post-flow-387');for(const x of results)console.log(' ✓',x);
-}finally{await browser.close();}
+}finally{{
+ const {p,ctx}=await composer();
+ try{
+  await p.evaluate(()=>{
+   document.documentElement.lang='en';
+   document.querySelector('[role="dialog"]').remove();
+   document.body.insertAdjacentHTML('beforeend','<button id="outside">Next</button><div role="dialog" aria-label="Reel editor"><div>Edit reel</div><div>Trim video</div><div>Closed captions</div><button id="next">Next</button></div>');
+   globalThis.__deskMediaProof={id:'mp4',jobId:'job',token:'token',expected:['video'],captionVerified:'x'};
+   chrome.runtime={sendMessage:async message=>{steps.push(message.type);return {ok:true,data:true};}};
+   globalThis.steps=[];
+   document.querySelector('#outside').onclick=()=>steps.push('wrong-next');
+   const edit=document.querySelector('[aria-label="Reel editor"]');
+   edit.hidden=true;
+   document.body.insertAdjacentHTML('beforeend','<div id="create" role="dialog" aria-label="Create post"><div contenteditable="true" role="textbox">x</div><video width="160" height="90"></video><button id="create-next">Next</button></div>');
+   document.querySelector('#create-next').onclick=()=>{
+    steps.push('create-next');
+    document.querySelector('#create').remove();
+    edit.hidden=false;
+   };
+   document.querySelector('#next').onclick=()=>{
+    steps.push('edit-next');
+    document.querySelector('[role="dialog"]').remove();
+    document.body.insertAdjacentHTML('beforeend','<div role="dialog" aria-label="Publishing options"><h2>Reel settings</h2><div>Post audience</div><div>Tag and collaborate</div><div>Share to story</div><button>Save</button><div id="postReel" tabindex="0" aria-label="Publish this reel">Post</div></div>');
+    document.querySelector('#postReel').onclick=()=>steps.push('posted');
+   };
+  });
+  const result=await run(p,'check',{expectedMedia:['video'],audience:'default'});
+  assert.equal(result.ok,true,result.error);
+  assert.deepEqual(await p.evaluate(()=>steps),['create-next','edit-next']);
+  const submitted=await run(p,'commit',{expectedMedia:['video'],audience:'default'});
+  assert.equal(submitted.ok,true,submitted.error);
+  assert.deepEqual(await p.evaluate(()=>steps),['create-next','edit-next','bot-permit','posted','bot-clicked']);
+ }finally{await ctx.close();}
+ results.push('Edit reel tiếng Anh: Next đúng hộp, kiểm tra caption và video, chưa bấm Post reel');
+}
+{
+ const {p,ctx}=await composer();
+ try{
+  await p.evaluate(()=>{
+   document.documentElement.lang='zh-CN';
+   document.querySelector('[role="dialog"]').remove();
+   document.body.insertAdjacentHTML('beforeend','<button id="outside">下一步</button><div role="dialog" aria-label="编辑短视频"><h2>编辑短视频</h2><button id="next">下一步</button></div>');
+   globalThis.__deskMediaProof={id:'mp4',jobId:'job',token:'token',expected:['video'],captionVerified:'x'};
+   chrome.runtime={sendMessage:async message=>{steps.push(message.type);return {ok:true,data:true};}};
+   globalThis.steps=[];
+   document.querySelector('#outside').onclick=()=>steps.push('wrong-next');
+   document.querySelector('#next').onclick=()=>{
+    steps.push('edit-next');
+    document.querySelector('[role="dialog"]').remove();
+    document.body.insertAdjacentHTML('beforeend','<div role="dialog" aria-label="发布选项"><h2>短视频设置</h2><div>标记和协作</div><button>保存</button><button id="postReel">发布贴文</button></div>');
+    document.querySelector('#postReel').onclick=()=>steps.push('posted');
+   };
+  });
+  const result=await run(p,'check',{expectedMedia:['video'],audience:'default'});
+  assert.equal(result.ok,true,result.error);
+  assert.deepEqual(await p.evaluate(()=>steps),['edit-next']);
+  const submitted=await run(p,'commit',{expectedMedia:['video'],audience:'default'});
+  assert.equal(submitted.ok,true,submitted.error);
+  assert.deepEqual(await p.evaluate(()=>steps),['edit-next','bot-permit','posted','bot-clicked']);
+ }finally{await ctx.close();}
+ results.push('编辑短视频 tiếng Trung: Next đúng hộp, kiểm tra caption và video, chưa bấm Post reel');
+}
+await browser.close();}

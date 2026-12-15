@@ -54,7 +54,11 @@ export function assignSlots(items,existing,now=Date.now(),gap=DEFAULT_GAP_MS,sta
 export const CLAIM_LEAD_MS=90000;
 const lastSubmit=(j,jobs)=>Math.max(0,...jobs.filter(x=>x.id!==j.id).map(x=>Date.parse(x.submittedAt||'')||0));
 // Lịch có lệch ngẫu nhiên hạ minGapMs (vd. 3 phút ±45 giây -> 90 giây) nhưng vẫn cần mở bài sớm để bấm đúng mốc ngẫu nhiên.
-const leadFor=j=>j.scheduleMode==='default'&&((j.minGapMs??0)>=120000||j.jitterSeconds>0)?CLAIM_LEAD_MS:0;
+// Bài thường có lịch được chuẩn bị trước. Chế độ đăng ngay và các luồng khác giữ cách nhận việc riêng.
+const leadFor=j=>{
+ if(j.kind!=='story'&&j.post?.sourceKind!=='share'&&['default','manual','explicit'].includes(j.scheduleMode))return CLAIM_LEAD_MS;
+ return j.scheduleMode==='default'&&((j.minGapMs??0)>=120000||j.jitterSeconds>0)?CLAIM_LEAD_MS:0;
+};
 export function canClaim(j,jobs,now=Date.now()){
  const gap=j.minGapMs??60000;const last=lastSubmit(j,jobs),lead=leadFor(j);return now>=Date.parse(j.dueAt)-lead&&(!last||now-last>=gap-lead);
 }

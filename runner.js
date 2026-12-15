@@ -44,7 +44,7 @@ async function execute(j){
  // 3.8.6.3: log thật cho thấy lỗi tải media / 0 ảnh / nút khóa thường kèm "tab hidden" (cửa sổ bị
  // che hoặc thu nhỏ, Chrome ngừng vẽ trang). Trước các bước quan trọng, đưa cửa sổ của tab lên.
  const ensureVisible=async()=>{try{const [read]=await chrome.scripting.executeScript({target:{tabId},func:()=>document.visibilityState});if(read?.result==='visible')return;const t=await chrome.tabs.get(tabId);await chrome.tabs.update(tabId,{active:true});const w=await chrome.windows.get(t.windowId);if(w.state==='minimized')await chrome.windows.update(w.id,{state:'normal'});await chrome.windows.update(w.id,{focused:true});await sleep(1500);}catch{}};
- const action=async(name,extra={})=>{if(['open','resume-open','upload','upload-check','check','commit','story-open','story-upload','story-check','story-commit'].includes(name))await ensureVisible();const r=(await chrome.scripting.executeScript({target:{tabId},func:facebookBot,args:[name,{...auth,actor:j.actor,verifiedSelfUrl,text:j.post.text,audience:'default',expectedMedia:j.expectedMedia||j.post.media.map(m=>m.type),...extra}]}))[0]?.result;if(!r?.ok){const e=Error(r?.error||'Facebook không phản hồi.');e.options=r?.options;e.action=name;e.uiDiagnostic=r?.uiDiagnostic;throw e;}return r;};
+ const action=async(name,extra={})=>{if(name.startsWith('share-')||['open','resume-open','upload','upload-check','check','commit','story-open','story-upload','story-check','story-commit'].includes(name))await ensureVisible();const r=(await chrome.scripting.executeScript({target:{tabId},func:facebookBot,args:[name,{...auth,actor:j.actor,verifiedSelfUrl,text:j.post.text,audience:'default',expectedMedia:j.expectedMedia||j.post.media.map(m=>m.type),...extra}]}))[0]?.result;if(!r?.ok){const e=Error(r?.error||'Facebook không phản hồi.');e.options=r?.options;e.action=name;e.uiDiagnostic=r?.uiDiagnostic;throw e;}return r;};
  try{
   // 3.8.7-story: lượt ĐĂNG STORY (vùng riêng). Dùng chung giãn cách bấm, kiểm tra nick và ghi submittedAt trước khi bấm.
   if(j.kind==='story'){
@@ -74,6 +74,26 @@ async function execute(j){
    if(!done?.published)throw Error('Đã bấm "Chia sẻ lên tin" nhưng Facebook chưa rời trang tạo tin sau '+Math.round((done?.waitedMs||0)/60000)+' phút. Kiểm tra tin trên Facebook; không tự đăng lại.');
    await rpc('runner-finish',{...auth,result:{state:'success',url:'',published:true,source:'Facebook rời trang tạo tin sau khi bấm Chia sẻ lên tin',message:'Đã đăng Story: Facebook đã nhận tin.'}});completed=true;status.textContent='Đã đăng Story: '+j.post.title;return;
   }
+ if(j.post.sourceKind==='share'){
+  const issue=captionIssue(j.post);if(issue)throw Error(issue);
+  const sourceUrl=canonicalPost(j.post.sharedOriginalUrl);
+  await checkpoint('Mở bài Facebook gốc');
+  const tab=await openWorkTab({url:sourceUrl,active:true},j.id,true);tabId=tab.id;
+  await loaded(tabId);
+  await checkpoint('Mở hộp chia sẻ lên tường',{facebookTabId:tabId});
+  await action('share-open',{sourceUrl});
+  if(j.dryRun){
+   await rpc('runner-finish',{...auth,result:{state:'cancelled',dryRun:true,url:'',message:'Chạy thử: đã mở hộp chia sẻ đúng bài và điền caption.'}});
+   completed=true;return;
+  }
+  await checkpoint('Chia sẻ bài gốc');
+  await action('share-commit',{sourceUrl});submitted=true;
+  await checkpoint('Chờ Facebook xác nhận chia sẻ');
+  const result=await action('share-published',{sourceUrl});
+  url=result.url||'';
+  await rpc('runner-finish',{...auth,result:{state:'success',url,published:true,source:'Thông báo chia sẻ của Facebook',message:'Facebook đã xác nhận chia sẻ bài gốc.'}});
+  completed=true;return;
+ }
  if(!mediaOnlyPost(j.post)){fillMissingContent(j.post);cleanCaption(j.post);fillMissingContent(j.post);}
   if(j.post.captionSuspect){await checkpoint('Đọc lại caption video');j.post=await rpc('runner-caption',auth);}
   // 3.8.7-cap: caption rút gọn ("…") thì lấy caption đầy đủ từ bài gốc trước khi đăng, thay vì chặn bài.
@@ -81,7 +101,16 @@ async function execute(j){
   if((j.expectedMedia&&JSON.stringify(j.expectedMedia)!==JSON.stringify(j.post.media.map(m=>m.type)))||(j.post.original?.media?.length||0)>j.post.media.length)throw Error('Media nguồn không khớp hàng chờ. Dừng trước khi mở Facebook.');
   const issue=captionIssue(j.post);if(issue)throw Error(issue);
   if(j.post.missingVideo)throw Error('Nguồn thiếu tệp video/Reels. Cập nhật link tệp trong Docs rồi tạo lượt mới.');
-  await checkpoint('Tải media');files=[];let size=0;for(let i=0;i<j.post.media.length;i++){await checkpoint('Tải tệp '+(i+1));const f=await rpc('runner-media',{...auth,index:i});size+=f.size;if(size>POST_LIMIT_MB*1024*1024)throw Error('Tổng media vượt '+POST_LIMIT_MB+' MB. Bot chưa mở bài đăng.');files.push(f);}
+  const expectedMedia=j.expectedMedia||j.post.media.map(m=>m.type);
+  files=[];let size=0;
+  for(let i=0;i<expectedMedia.length;i++){
+   await checkpoint('Tải tệp '+(i+1));
+   const file=await rpc('runner-media',{...auth,index:i});
+   if(!Number.isFinite(file?.size)||file.size<=0||!String(file.type||'').startsWith(expectedMedia[i]+'/'))throw Error('Tệp '+(i+1)+' thiếu hoặc sai loại media. Chưa mở ô soạn Facebook.');
+   size+=file.size;
+   if(size>POST_LIMIT_MB*1024*1024)throw Error('Tổng media vượt '+POST_LIMIT_MB+' MB. Chưa mở ô soạn Facebook.');
+   files.push(file);
+  }
   await checkpoint('Mở Facebook');const home=/^https:\/\/www\.facebook\.com\/?(?:[?#].*)?$/i.test(j.target||'');let tab;
   if(Number.isInteger(j.resumeFacebookTabId))tab=await chrome.tabs.get(j.resumeFacebookTabId).catch(()=>null);
   const resuming=Boolean(tab);const ownTarget=!resuming&&(home||j.target===j.actor.url);if(!tab)tab=await openWorkTab({url:ownTarget?'https://www.facebook.com/me/':j.target,active:true},j.id,true);tabId=tab.id;
@@ -90,13 +119,27 @@ async function execute(j){
   await checkpoint('Mở ô soạn bài');const opened=await action(resuming?'resume-open':'open',{resumeDraftText:j.resumeDraftText,resumePrior:j.prior});
   await checkpoint('Điền nội dung',{prior:opened.prior});if(j.post.text?.trim()&&!opened.textReady)await action('text');
   if(files.length){
-   if(!opened.resumeMedia)for(const file of files.filter(f=>f.transferId)){for(let index=0;index<file.chunks;index++){if(index%8===0)await checkpoint('Chuyển media '+Math.round(index/file.chunks*100)+'%');const part=await rpc('runner-media-chunk',{...auth,transferId:file.transferId,index});const staged=(await chrome.scripting.executeScript({target:{tabId},func:stageMediaChunk,args:[{...auth,file,index,base64:part.base64}]}))[0]?.result;if(!staged?.ok)throw Error(staged?.error||'Không chuyển được phần media.');}}
-   await checkpoint('Tải ảnh/video lên Facebook');const uploaded=await action(opened.resumeMedia?'upload-check':'upload',{files});await rpc('runner-media-release',auth);await checkpoint('Media đã sẵn sàng',{evidence:{type:'media',count:uploaded.count,proofId:uploaded.proofId}});}
+   if(!opened.resumeMedia)for(const file of files.filter(f=>f.transferId)){
+    for(let index=0;index<file.chunks;index+=4){
+     if(index%8===0)await checkpoint('Chuyển media '+Math.round(index/file.chunks*100)+'%');
+     const count=Math.min(4,file.chunks-index);
+     const reads=await Promise.allSettled(Array.from({length:count},(_,offset)=>
+      rpc('runner-media-chunk',{...auth,transferId:file.transferId,index:index+offset})));
+     const failed=reads.find(read=>read.status==='rejected');
+     if(failed)throw failed.reason;
+     const parts=reads.map(read=>read.value.base64);
+     const staged=(await chrome.scripting.executeScript({target:{tabId},func:stageMediaChunk,args:[{...auth,file,index,parts}]}))[0]?.result;
+     if(!staged?.ok)throw Error(staged?.error||'Không chuyển được phần media.');
+    }
+   }
+   await checkpoint('Tải ảnh/video lên Facebook');const uploaded=await action(opened.resumeMedia?'upload-check':'upload',{files});if(uploaded.count!==expectedMedia.length||!uploaded.proofId)throw Error('Chưa xác minh đủ media trong khung soạn. Chưa bấm Đăng.');await rpc('runner-media-release',auth);await checkpoint('Media đã sẵn sàng',{evidence:{type:'media',count:uploaded.count,proofId:uploaded.proofId}});}
   const applied=[];
   if(j.post.location){await checkpoint('Chọn địa điểm');const result=await action('pick',{field:'location',value:j.post.location});applied.push(result);await checkpoint('Đã chọn địa điểm',{evidence:result});}
   if(j.post.feeling){await checkpoint('Chọn cảm xúc');const result=await action('pick',{field:'feeling',value:j.post.feeling});applied.push(result);await checkpoint('Đã chọn cảm xúc',{evidence:result});}
   for(const person of j.tags){await checkpoint('Gắn thẻ '+person);const result=await action('pick',{field:'people',value:person});applied.push(result);await checkpoint('Đã gắn thẻ',{evidence:result});}
-  await checkpoint('Kiểm tra trước khi đăng');const ready=await action('check',{applied});await checkpoint('Chuẩn bị bấm Đăng',{evidence:{type:'publish-ui',...ready.uiDiagnostic}});
+  await checkpoint('Kiểm tra trước khi đăng');
+  const ready=await action('check',{applied});
+  await checkpoint('Chuẩn bị bấm Đăng',{evidence:{type:'publish-ui',...ready.uiDiagnostic}});
   // 3.8.7: chạy thử dừng tại đây, KHÔNG bấm Đăng: chụp cấu trúc giao diện rồi bỏ bản nháp.
   if(j.dryRun){await checkpoint('Chạy thử: chụp cấu trúc giao diện');const shot=await action('snapshot');await checkpoint('Chạy thử: bỏ bản nháp');await action('discard');await rpc('runner-finish',{...auth,result:{state:'cancelled',dryRun:true,url:'',uiSnapshot:shot.snapshot,message:'Chạy thử xong: đã mở ô soạn, điền nội dung, tải '+files.length+' media, Facebook cho phép bấm Đăng. Không bấm Đăng, đã bỏ bản nháp. Có cấu trúc giao diện để tải về.'}});completed=true;status.textContent='Chạy thử xong: '+j.post.title;return;}
 await action('commit',{applied});proof.audienceMode='default';submitted=true;
@@ -117,6 +160,7 @@ await action('commit',{applied});proof.audienceMode='default';submitted=true;
    }
    try{if(!verification)verification=await findPublished({...j,prior:opened.prior},tabId);}catch(error){
     // Facebook đã nhận bài: ghi Đã đăng, đóng tab. Link được tìm lại sau khi hàng chờ rảnh.
+    if(files.length===1&&hasVideo)throw Error('Facebook đã nhận thao tác Post, nhưng chưa xác minh được bài video. Giữ tab để đối soát.');
     verification={url:'',published:true,source:'Facebook đóng hộp soạn sau khi bấm Đăng',lookupError:String(error.message||'').slice(0,300)};
    }
   }
@@ -127,9 +171,19 @@ await action('commit',{applied});proof.audienceMode='default';submitted=true;
  }catch(e){
   try{const s=await rpc('runner-touch',auth);submitted=s.submitted;}catch{}
   const result={state:submitted?(url?'partial':'unknown'):'failed',url,...proof,message:stage+': '+e.message+(e.uiDiagnostic?' [UI: '+e.uiDiagnostic.status+'; '+e.uiDiagnostic.language+'; '+e.uiDiagnostic.viewport?.width+'×'+e.uiDiagnostic.viewport?.height+'; tab '+(e.uiDiagnostic.visibility||'?')+']':''),...(e.options?{choices:e.options}:{}),failedAction:e.action||'',...(e.uiDiagnostic?{uiDiagnostic:e.uiDiagnostic}:{})};
-  try{const saved=await rpc('runner-finish',{...auth,result});completed=!submitted&&['failed','queued'].includes(saved?.state);if(saved?.state==='queued')e.message+=' → tự thử lại sau 90 giây.';}catch(finishError){status.textContent='Không ghi được kết quả: '+finishError.message;return;}
+  try{const saved=await rpc('runner-finish',{...auth,result});completed=!submitted&&['failed','queued'].includes(saved?.state);if(saved?.state==='failed'&&!j.dryRun&&['check','commit'].includes(e.action)&&files.length===1&&String(files[0].type||'').startsWith('video/'))completed=false;if(saved?.state==='queued')e.message+=' → tự thử lại sau 90 giây.';}catch(finishError){status.textContent='Không ghi được kết quả: '+finishError.message;return;}
   status.textContent=j.post.title+'\n'+result.state+': '+e.message;
  }finally{clearInterval(timer);await rpc('runner-media-release',auth).catch(()=>{});if(Number.isInteger(tabId)&&files.some(f=>f.transferId))await chrome.scripting.executeScript({target:{tabId},func:stageMediaChunk,args:[{clear:true,ids:files.map(f=>f.transferId).filter(Boolean)}]}).catch(()=>{});if(completed){if(Number.isInteger(tabId))await rpc('posting-clean-children',{root:tabId}).catch(()=>{});await closeWorkTab(tabId);}}
 }
 async function loop(){if(running)return;running=true;try{await taskSlot(async()=>{const j=await rpc('runner-claim');if(j)await execute(j);});}catch(e){status.textContent=e.message;}finally{running=false;}}
+// 3.8.7: wake immediately when a schedule changes in the current profile.
+chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.deskV2)void loop();});
+let prefetching=false;
+async function prefetchNext(){
+ if(prefetching)return;
+ prefetching=true;
+ try{await rpc('runner-prefetch');}catch{}finally{prefetching=false;}
+}
+setInterval(prefetchNext,5000);
+void prefetchNext();
 setInterval(loop,2000);try{const tick=new Worker('runner-tick.js');tick.onmessage=()=>loop();}catch{}loop();

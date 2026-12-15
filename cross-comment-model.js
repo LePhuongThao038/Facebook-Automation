@@ -18,7 +18,7 @@ const roles=new Map([['tác giả','author'],['đàn em nam','junior_male'],['đ
 // 3.8.7: depths[i] là cấp thụt lề của dòng i trong Docs (0 = comment gốc). Reply cấp d gắn vào dòng gần nhất phía trên có cấp d-1.
 export function parseCommentLines(lines,depths=[]){
  const parsed=[],lastAt=[];for(let i=0;i<(lines||[]).length;i++){
-  const raw=lines[i],line=String(typeof raw==='string'?raw:raw?.line||raw?.text||'').replace(/\u000b/g,'\n').trim();if(!line)continue;
+  const raw=lines[i],line=String(typeof raw==='string'?raw:raw?.line||raw?.text||'').replace(/\u000b/g,'\n').trim();if(!line||/^Media bình luận JSON:/i.test(line))continue;
   const match=line.match(/^([^:：\n]+)[:：]\s*([\s\S]*)$/);if(!match){if(parsed.length)parsed.at(-1).text+='\n'+line;continue;}
   const header=match[1].trim(),name=header.match(/^(.*?)\s*\((.*)\)\s*$/),tag=(name?.[1]||header).replace(/\s+\d+\s*$/,'').trim();
   const role=roles.get(norm(tag))||'',originalName=(name?.[2]||(!role?header:'')).trim();
@@ -36,7 +36,7 @@ export function commentsFromParagraphs(paragraphs){
  for(const p of paragraphs){const text=String(p.text||'').trim();if(/^Phần 2\s*[–—-]\s*Bình luận$/i.test(text)){structured=true;comments=true;number=0;continue;}if(/^Phần\s+\d+/i.test(text)&&!structured){legacyPart++;if(legacyPart>1)break;}
   const heading=text.match(structured?/^Bình luận bài\s+(\d+)\s*$/i:/^Bài\s+(\d+)\s*$/i);if(heading){number=Number(heading[1]);comments=structured;result[number]??=[];continue;}
   if(!number)continue;if(!structured&&/^Comment\s*:/i.test(text)){comments=true;continue;}
-  if(comments&&text)result[number].push(text);
+  if(comments&&text&&!/^Media bình luận JSON:/i.test(text))result[number].push(text);
  }
  return result;
 }

@@ -58,12 +58,14 @@ async function videoFile(post) {
   }catch{}
   let response;
   try{
-    response=await fetch('http://127.0.0.1:47833/video',{
+    const embedded=window.parent!==window;
+    const endpoint=embedded?'prepare':'video';
+    response=await fetch('http://127.0.0.1:47833/'+endpoint,{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({url:post.url}),signal:AbortSignal.timeout(250000)
+      body:JSON.stringify(embedded?{schema:"desk.media/1",kind:/\/reels?\//i.test(post.url)?"reel":"video",sourceUrl:post.videoLinks?.[0]||post.url}:{url:post.url}),signal:AbortSignal.timeout(250000)
     });
   }catch(error){
-    throw Error(error.name==='TimeoutError'?'Tải video quá thời gian chờ.':'Mở Start-Video.cmd trong thư mục tiện ích rồi thử lại.');
+    throw Error(error.name==='TimeoutError'?'Tải video quá thời gian chờ.':'Kiểm tra Media Bridge rồi thử lại.');
   }
   if(!response.ok)throw Error((await response.text()).slice(0,250)||'Không tải được video.');
   const blob=await response.blob();
@@ -107,7 +109,7 @@ async function syncVideo(post, token, folder) {
 // (Docs 23 Dota TV, bài 10). Nếu trang ảnh có nút "Xem bài viết" thì đọc bài gốc thay vì trang ảnh.
 function photoParentPost(){
   const box=document.querySelector('[role=complementary]')||document;
-  // 3.8.8: Facebook đổi chữ ("thuộc", "is from a post"...) nên regex cũ không khớp.
+  // 3.8.8: Facebook đổi chữ ("nằm trong"/"thuộc"/"is from a post"...) nên regex cũ không khớp → chỉ cào 1 ảnh, caption = chữ giao diện.
   const label=/^(?:xem bài viết(?: gốc)?|view (?:original )?post|see (?:original )?post)$/i;
   const links=[...box.querySelectorAll('a[href]')];
   let a=links.find(x=>label.test((x.innerText||x.getAttribute('aria-label')||'').trim()));
@@ -132,11 +134,14 @@ async function resolvePhotoPost(url){
 }
 async function readResearchPost(url,preview) {
   let best,caption=preview,emptyChecks=0;
-  let source=url;try{const parent=await resolvePhotoPost(url);if(parent){source=parent;caption=null;}}catch{}
+  let source=url;try{const parent=preview?.sharedOriginalUrl?null:await resolvePhotoPost(url);if(parent){source=parent;caption=null;}}catch{}
   const finish=post=>{const selected=caption?.text?caption:{text:post.body||'',partial:Boolean(post.captionPartial),method:post.captionMethod};return {...post,body:selected.text,captionState:selected.text?'present':emptyChecks>=3?'no_caption':'unreadable',captionEvidence:selected.text?(selected.method||'source-text'):emptyChecks>=3?'media-only; three stable reads; no loading/login':'caption not established',captionPartial:Boolean(selected.partial),captionFallback:Boolean(selected.fallback)||(!post.body&&Boolean(selected.text))};};
   try {
     await retryRead(url,async()=>{
       const post=await scan('post');
+      if((preview?.sharedOriginalUrl||preview?.sharedOriginalUnavailable)&&(!post.commentSourceUrl||(preview.sharedOriginalUrl&&!post.sharedOriginalUnavailable&&post.sharedOriginalUrl!==preview.sharedOriginalUrl))){
+        throw Error('Chưa xác minh được lượt chia sẻ và bình luận trên chính lượt đó.');
+      }
       caption=researchCaption.choose({text:post.body||'',partial:Boolean(post.captionPartial),method:post.captionMethod},caption);
       const score=p=>Number(!!p.videoURL)*100000+Number(!p.stoppedEarly)*10000+(p.comments?.length||0);
       if(!best || score(post)>score(best))best=post;

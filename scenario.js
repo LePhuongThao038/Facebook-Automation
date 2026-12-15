@@ -101,7 +101,7 @@ export function splitPosts(blocks,source){
  if(!result.length)throw Error('Không thấy tiêu đề “Bài 1”, “Bài 2”… Kiểm tra thẻ Docs và quyền xem tài liệu.');const scheduleContext=preamble.join('\n');if(scheduleContext.length>20000)throw Error('Phần lịch chung quá dài; tách thành nguồn nhỏ hơn.');for(const p of result)p.scheduleContext=scheduleContext;return result;
 }
 function splitStructuredPosts(blocks,source){
- let section='',number=null;const body=[],comments=new Map(),commentDepths=new Map(),sources=new Map(),manifests=new Map(),kinds=new Map(),captionStates=new Map(),captionChecks=new Map();
+ let section='',number=null;const body=[],comments=new Map(),commentDepths=new Map(),commentMedia=new Map(),sources=new Map(),manifests=new Map(),kinds=new Map(),sharedOriginals=new Map(),unavailableOriginals=new Set(),captionStates=new Map(),captionChecks=new Map();
  for(const b of blocks){const text=(b.runs||[]).map(r=>r.text||'').join('').trim();
   if(/^Phần 1\s*[–—-]\s*Bài viết$/i.test(text)){section='posts';number=null;continue;}
   if(/^Phần 2\s*[–—-]\s*Bình luận$/i.test(text)){section='comments';number=null;continue;}
@@ -111,19 +111,48 @@ function splitStructuredPosts(blocks,source){
    if(/^Mã nguồn\s*:/i.test(text)){if(number)sources.set(number,safeUrl(text.replace(/^Mã nguồn\s*:\s*/i,'')));continue;}
    if(/^Trạng thái caption\s*:/i.test(text)){const state=text.replace(/^Trạng thái caption\s*:\s*/i,'');if(!['present','no_caption','unreadable'].includes(state))throw Error('Trạng thái caption bài '+number+' không hợp lệ.');captionStates.set(number,state);continue;}
    if(/^Kiểm tra caption\s*:/i.test(text)){let check;try{check=JSON.parse(text.replace(/^Kiểm tra caption\s*:\s*/i,''));}catch{throw Error('Dữ liệu kiểm tra caption không hợp lệ.');}captionChecks.set(number,check);continue;}
+   if(/^Trạng thái bài gốc\s*:\s*không khả dụng$/i.test(text)){if(number)unavailableOriginals.add(number);continue;}
+   if(/^Link gốc được chia sẻ\s*:/i.test(text)){
+    const link=safeUrl(text.replace(/^Link gốc được chia sẻ\s*:\s*/i,''));
+    if(number&&link&&['facebook.com','www.facebook.com'].includes(new URL(link).hostname))sharedOriginals.set(number,link);
+    continue;
+   }
    if(/^Loại bài\s*:/i.test(text)){if(number)kinds.set(number,text.replace(/^Loại bài\s*:\s*/i,'').toLowerCase());continue;}
    if(/^Media JSON\s*:/i.test(text)){let value;try{value=JSON.parse(text.replace(/^Media JSON\s*:\s*/i,''));}catch{throw Error('Media JSON bài '+number+' sai định dạng.');}if(value.schema!=='desk.media/1'||!['video','reel'].includes(value.kind)||!safeUrl(value.sourceUrl))throw Error('Media JSON bài '+number+' không hợp lệ.');if(!manifests.has(number))manifests.set(number,[]);manifests.get(number).push(value);continue;}
    body.push(b);
   }else if(section==='comments'){
    const heading=text.match(/^Bình luận bài\s+(\d+)\s*$/i);if(heading){number=Number(heading[1]);if(!comments.has(number)){comments.set(number,[]);commentDepths.set(number,[]);}continue;}
+   if(number&&/^Media bình luận JSON:/i.test(text)){
+    const position=(comments.get(number)?.length||0)-1;
+    try{
+     const {kind,url,preview}=JSON.parse(text.slice(text.indexOf(':')+1));
+     if(position>=0&&['image','gif','sticker','video'].includes(kind)&&safeUrl(url)){
+      if(!commentMedia.has(number))commentMedia.set(number,{});
+      const groups=commentMedia.get(number);
+      (groups[position]??=[]).push({kind,url:safeUrl(url),...(safeUrl(preview)&&{preview:safeUrl(preview)})});
+     }
+    }catch{}
+    continue;
+   }
    if(number&&text&&!/^(?:Liên kết hội thoại|Tình trạng hội thoại)\s*:/i.test(text)){comments.get(number).push(text);commentDepths.get(number).push(b.depth||0);}
   }
  }
  const posts=splitPosts(body,source);
- for(const p of posts){p.contentSchema=2;p.sourceCaptionState=p.sourceCaption?.trim()?'present':captionStates.get(p.number)||'unreadable';p.captionPartial=isCaptionPartial(captionChecks.get(p.number)?.partial);p.captionEvidence=String(captionChecks.get(p.number)?.evidence||'');p.comments=comments.get(p.number)||[];p.commentDepths=commentDepths.get(p.number)||[];p.sourcePostUrl=sources.get(p.number)||'';p.sourceKind=kinds.get(p.number)||'post';const list=manifests.get(p.number)||[];if(list.length){p.sourceKind=list[0].kind;list.forEach((manifest,i)=>p.media.push({id:p.id+':video-json'+(i?'-'+(i+1):''),type:'video',url:manifest.sourceUrl,manifest}));p.missingVideo=false;}else if(['video','reel'].includes(p.sourceKind)){
+ for(const p of posts){p.contentSchema=2;p.sourceCaptionState=p.sourceCaption?.trim()?'present':captionStates.get(p.number)||'unreadable';p.captionPartial=isCaptionPartial(captionChecks.get(p.number)?.partial);p.captionEvidence=String(captionChecks.get(p.number)?.evidence||'');p.comments=comments.get(p.number)||[];p.commentDepths=commentDepths.get(p.number)||[];p.commentMedia=commentMedia.get(p.number)||{};p.sourcePostUrl=sources.get(p.number)||'';p.sourceKind=kinds.get(p.number)||'post';const list=manifests.get(p.number)||[];if(p.sourceKind==='share'){
+  p.sharedOriginalUrl=sharedOriginals.get(p.number)||'';
+  p.sharedOriginalUnavailable=unavailableOriginals.has(p.number);
+  p.text=p.sourceCaption;
+  p.blocks=p.text?[{runs:[{text:p.text}]}]:[];
+  p.media=[];p.sourceImageCount=0;p.missingVideo=false;
+ }else if(list.length){p.sourceKind=list[0].kind;list.forEach((manifest,i)=>p.media.push({id:p.id+':video-json'+(i?'-'+(i+1):''),type:'video',url:manifest.sourceUrl,manifest}));p.missingVideo=false;}else if(['video','reel'].includes(p.sourceKind)){
   let articleSource=false;try{articleSource=/\/(?:posts|permalink\.php|story\.php|share\/p)\//.test(new URL(p.sourcePostUrl||p.sourceUrl||'', 'https://www.facebook.com').pathname);}catch{}
   if(articleSource){p.sourceKind='post';p.missingVideo=false;}else p.missingVideo=true;
- }cleanCaption(p);fillMissingContent(p);}
+ }cleanCaption(p);
+  if(p.sourceKind==='share'&&p.sourceCaptionState==='present'){
+   p.text=p.sourceCaption;
+   p.blocks=[{runs:[{text:p.text}]}];
+  }
+  fillMissingContent(p);}
  for(const n of comments.keys())if(!posts.some(p=>p.number===n))throw Error('Bình luận bài '+n+' không có bài tương ứng trong Phần 1.');
  return posts;
 }

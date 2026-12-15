@@ -134,11 +134,36 @@ function render(){renderSources();renderCSVProgress();$('ai-status').textContent
   else if(job && ['partial','unknown'].includes(job.state))actions.append(button('Tự tìm lại link',async()=>{await request('bot-find-link',{jobId:job.id});await load();}));
  }else {const latest=[...(state.bot?.jobs||[])].reverse().find(j=>j.postId===p.id);
  if(latest?.state==='queued')actions.append(button('Hủy lịch',async()=>{await request('bot-cancel',{jobId:latest.id});await load();}));
- actions.append(button(latest?.state==='queued'?'Dừng & sửa caption':'Sửa caption',async()=>{if(latest?.state==='queued'){await request('bot-pause');await load();}await openPost(p.id);}),cardControls(p),button('Xóa',async()=>{if(confirm('Xóa bài khỏi extension? Tài liệu Docs không thay đổi.')){await request('delete-post',{id:p.id});await load();}}));}card.append(actions);$('posts').append(card);}tickCountdowns();
+ actions.append(button(latest?.state==='queued'?'Dừng & sửa caption':'Sửa caption',async()=>{if(latest?.state==='queued'){await request('bot-pause');await load();}await openPost(p.id);}),...(p.sourceKind==='share'?[button(p.sharedOriginalUnavailable?'Bài gốc không khả dụng':'Mở bài gốc để chia sẻ',async()=>{
+  if(p.sharedOriginalUnavailable)throw Error('Facebook không hiển thị bài gốc. Caption và bình luận của lượt chia sẻ vẫn được lưu.');
+  if(!p.sharedOriginalUrl)throw Error('Chưa có link bài gốc. Quét lại lượt chia sẻ.');
+  await chrome.tabs.create({url:fbUrl(p.sharedOriginalUrl.replace(/^https:\/\/facebook\.com\//,'https://www.facebook.com/'))});
+ }),...(p.text?[button('Sao chép caption chia sẻ',async()=>{
+  await navigator.clipboard.writeText(p.text);
+  toast('Đã sao chép caption của lượt chia sẻ.');
+ })]:[]),...(captionIssue(p)?[]:[cardControls(p)])]:[cardControls(p)]),button('Xóa',async()=>{if(confirm('Xóa bài khỏi extension? Tài liệu Docs không thay đổi.')){await request('delete-post',{id:p.id});await load();}}));}card.append(actions);$('posts').append(card);}tickCountdowns();
  $('history').replaceChildren();const shownLogs=visibleLogs();if(!shownLogs.length){const tr=make('tr'),td=make('td',state.logs.length?'Không có dòng lịch sử nào khớp bộ lọc này.':'Chưa có lịch sử. Hoạt động sẽ được ghi khi xử lý hoặc chuẩn bị bài.');td.colSpan=5;tr.append(td);$('history').append(tr);}
  for(const l of shownLogs){const tr=make('tr'),status=make('td'),link=make('td');status.append(make('span',labels[l.status]||l.status,'badge '+l.status));if(safeUrl(l.url)){const a=make('a','Mở bài ↗');a.href=l.url;a.target='_blank';a.rel='noopener noreferrer';link.append(a);}else link.textContent='—';tr.append(make('td',vietnamTime(l.at)),make('td',l.title),status,make('td',logMessage(l)),link);$('history').append(tr);}
 }
-for(const name of ['scenario','friends','comments','stories'])on('tab-'+name,()=>{for(const n of ['scenario','friends','comments','stories']){$(n).hidden=n!==name;$('tab-'+n).classList.toggle('active',n===name);$('tab-'+n).setAttribute('aria-selected',String(n===name));}});
+for(const name of ['scenario','friends','comments','stories','research'])on('tab-'+name,()=>{for(const n of ['scenario','friends','comments','stories','research']){$(n).hidden=n!==name;$('tab-'+n).classList.toggle('active',n===name);$('tab-'+n).setAttribute('aria-selected',String(n===name));}});
+const researchFrame=$('research-frame');
+$('tab-research').addEventListener('click',()=>{
+ if(!researchFrame.hasAttribute('src'))researchFrame.src=chrome.runtime.getURL('post-research/app.html');
+});
+window.addEventListener('message',async event=>{
+ if(event.origin!==location.origin||event.source!==researchFrame.contentWindow||event.data?.type!=='research-import')return;
+ const reply=payload=>event.source.postMessage({type:'research-import-result',...payload},location.origin);
+ try{
+  const articles=event.data.articles;
+  if(!Array.isArray(articles)||!articles.length||articles.length>500)throw Error('Chọn từ 1 đến 500 bài.');
+  const posts=articles.flatMap(({url,blocks})=>splitPosts(blocks,{key:'research:'+fbUrl(url),url:fbUrl(url)}));
+  const result=await request('merge',{posts});
+  await load();
+  reply({ok:true,result});
+  $('tab-scenario').click();
+  toast('Đã thêm '+result.added+' bản nháp · '+result.skipped+' bài đã có.');
+ }catch(error){reply({ok:false,error:error.message});}
+});
 on('add-source',async()=>{const sources=sourceValues();sources.push({id:crypto.randomUUID(),url:'',note:''});await request('sources',{sources});sourceDirty=false;await load();});on('save-sources',saveSources);
 on('read-all',async()=>{await saveSources();let failed=0;for(const s of state.sources){try{await readSource(s);}catch{failed++;}}await load();toast(failed?`${failed} nguồn chưa đọc được. Mở nguồn tương ứng để kiểm tra quyền xem.`:'Đã đọc xong các nguồn.');});
 $('search').addEventListener('input',render);$('state-filter').addEventListener('change',render);$('history-filter').addEventListener('change',render);

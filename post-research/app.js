@@ -12,11 +12,12 @@ async function scan(mode, quota){if(mode==='post')return withVisibleTab(()=>scan
 async function withVisibleTab(work){let home;try{home=await chrome.tabs.getCurrent()}catch{}
  try{const t=await chrome.tabs.get(tabId);await chrome.tabs.update(tabId,{active:true});const w=await chrome.windows.get(t.windowId);if(w.state==='minimized')await chrome.windows.update(w.id,{state:'normal'});await sleep(600)}catch{}
  try{return await work()}finally{if(home?.id)await chrome.tabs.update(home.id,{active:true}).catch(()=>{})}}
-async function scanInTab(mode, quota){const target={tabId};await chrome.scripting.executeScript({target,files:['caption.js','scan.js']});let [r]=await chrome.scripting.executeScript({target,func:async (m,n,k,id)=>{try{return {data:await globalThis.researchScan(m,n===null?Infinity:n,k,id)}}catch(e){return {error:e.message}}},args:[mode,quota??commentLimit(),mode.startsWith("profile")?[...pending.keys()]:[],mode==="profile"?liveScanId:null]});if(!r?.result||r.result.error)throw Error(r?.result?.error||'Không đọc được trang Facebook.');return r.result.data}
+async function scanInTab(mode, quota){const target={tabId};await chrome.scripting.executeScript({target,files:['caption.js','scan.js'].map(file=>location.pathname.startsWith('/post-research/')?'post-research/'+file:file)});let [r]=await chrome.scripting.executeScript({target,func:async (m,n,k,id)=>{try{return {data:await globalThis.researchScan(m,n===null?Infinity:n,k,id)}}catch(e){return {error:e.message}}},args:[mode,quota??commentLimit(),mode.startsWith("profile")?[...pending.keys()]:[],mode==="profile"?liveScanId:null]});if(!r?.result||r.result.error)throw Error(r?.result?.error||'Không đọc được trang Facebook.');return r.result.data}
 let liveScanId=null;
 function receivePreviews(rows) {
-  for(const {url,title,body,captionPartial} of rows) {
-    if(body)captionSnapshots.set(url,researchCaption.choose({text:body,partial:Boolean(captionPartial),method:'timeline'},captionSnapshots.get(url)));
+  for(const {url,title,body,captionPartial,sharedOriginalUrl,sharedOriginalUnavailable} of rows) {
+    if(sharedOriginalUrl||sharedOriginalUnavailable)captionSnapshots.set(url,{text:body||'',partial:Boolean(captionPartial),method:'share-wrapper',sharedOriginalUrl,sharedOriginalUnavailable});
+    else if(body)captionSnapshots.set(url,researchCaption.choose({text:body,partial:Boolean(captionPartial),method:'timeline'},captionSnapshots.get(url)));
     const preview=body||title||'';
     if(pending.has(url)){if(body)pending.set(url,preview);continue;}
     pending.set(url,preview);appendPreview(url,preview);
@@ -74,26 +75,26 @@ async function resumeAtDate(isoDate){
   }
 }
 let resumeDay='';
-async function readProfilePage(source, dashboard){
+async function readProfilePage(source, dashboard, quota){
   const rows=[], started=Date.now();
   let lastNew=started, nextAttempt=started+6500, attempts=0, askedAstra=false, total=null, detail='';
   let focusTaken=false;
   try{
-    while(rows.length<30 && Date.now()-started<300000){
+    while(rows.length<quota && Date.now()-started<300000){
       let page;
-      try{page=await boundedRead(scan('profileStep',30-rows.length),6500)}
+      try{page=await boundedRead(scan('profileStep',quota-rows.length),6500)}
       catch(error){detail=error.message}
       if(page){
         if(page.lastStoryDate)resumeDay=page.lastStoryDate;
         total=page.total??total;
-        const fresh=page.rows.filter(post=>!pending.has(post.url));
+        const fresh=page.rows.filter(post=>!pending.has(post.url)).slice(0,quota-rows.length);
         receivePreviews(fresh);
         rows.push(...fresh);
         if(fresh.length){
           lastNew=Date.now();nextAttempt=lastNew+6500;attempts=0;askedAstra=false;detail='';
         }
         $('pageCount').textContent='Đã hiển thị '+pending.size+'/'+(total??'?')+' bài';
-        if(page.ended||rows.length>=30)return {rows,total,ended:page.ended};
+        if(page.ended||rows.length>=quota)return {rows,total,ended:page.ended};
       }
       const seconds=Math.floor((Date.now()-lastNew)/1000);
       if(Date.now()>=nextAttempt){
@@ -140,7 +141,7 @@ async function readProfilePage(source, dashboard){
         }catch(error){detail=error.message}
         nextAttempt=Date.now()+(askedAstra || action==='reapply_date' || action==='reopen_timeline' ? 25000 : 6500);
       }
-      status('Đang quét · '+rows.length+'/30 bài trong lượt này.'+
+      status('Đang quét · '+rows.length+'/'+quota+' bài trong lượt này.'+
         (seconds>=3?' Đã chờ '+seconds+' giây cho bài mới.'+(focusTaken?' Đã đưa Facebook ra trước.':''):''));
       await sleep(750);
     }
@@ -152,7 +153,13 @@ async function readProfilePage(source, dashboard){
     }
   }
 }
+function postLimit(){
+ const quota=Number($('post-limit').value);
+ if(!Number.isInteger(quota)||quota<1||quota>500)throw Error('Số bài mỗi lượt phải từ 1 đến 500.');
+ return quota;
+}
 async function profile(more){
+ const quota=postLimit();
   if(more && !(await chrome.tabs.get(tabId).catch(()=>null)))await openFB(profileURL);
   if(!more){
     resumeDay='';
@@ -163,21 +170,21 @@ async function profile(more){
     status('Đang đọc thông tin nhân vật…');await loadCharacter(tabId,profileURL).catch(()=>note('Chưa đọc đủ phần giới thiệu trên Facebook.'));
   }
   status('Đang tìm bài trên trang cá nhân…');
-  const dashboard=await chrome.tabs.getCurrent();
+  const dashboard=await chrome.tabs.getCurrent()??{windowId:(await chrome.windows.getCurrent()).id};
   let source=await chrome.tabs.get(tabId);
   // Keep Facebook's feed visible in its own window while the user selects results.
-  if(source.windowId===dashboard.windowId && chrome.windows)
+  if(window.parent===window && source.windowId===dashboard.windowId && chrome.windows)
     await chrome.windows.create({tabId,type:'popup',focused:false,width:1150,height:820});
   await chrome.tabs.update(tabId,{active:true});
   source=await chrome.tabs.get(tabId);
   liveScanId=crypto.getRandomValues(new Uint32Array(4)).join('-');
   let page;
-  try { page=await readProfilePage(source,dashboard) }
+  try { page=await readProfilePage(source,dashboard,quota) }
   finally { liveScanId=null }
   receivePreviews(page.rows);
 activity.progress('Đang giữ caption gốc cho '+page.rows.length+' bài…');await fillTitles(page.rows.map(({url,title})=>({url,body:excerpt(title)})));for(const input of document.querySelectorAll('#list input')){
   input.closest('.postCard').querySelector('strong').textContent=cachedTitle(input.value,pending.get(input.value));
-};$('more').hidden=page.ended;$('pageCount').textContent='Đã hiển thị '+pending.size+'/'+(page.ended?pending.size:page.total??'?')+' bài'+(!page.ended&&page.total===null?' · chưa rõ tổng số':'')+(!page.ended&&page.rows.length<30?' · Facebook chưa tải đủ lượt này':'');$('selection').hidden=false;if(!page.ended&&page.rows.length<30)activity.fail('Lượt quét đã dừng sau '+page.rows.length+'/30 bài mới. '+(page.detail||'Facebook chưa hiển thị thêm bài.')+' Bấm “Quét thêm 30 bài” để thử tiếp.');status(pending.size?'Tìm thấy '+pending.size+' bài. Tick những bài muốn đưa vào tài liệu.':'Chưa tìm thấy bài. Mở tab Facebook vừa tạo để kiểm tra đăng nhập hoặc thử link bài lẻ.')}
+};$('more').hidden=page.ended;$('pageCount').textContent='Đã hiển thị '+pending.size+'/'+(page.ended?pending.size:page.total??'?')+' bài'+(!page.ended&&page.total===null?' · chưa rõ tổng số':'')+(!page.ended&&page.rows.length<quota?' · Facebook chưa tải đủ lượt này':'');$('selection').hidden=false;if(!page.ended&&page.rows.length<quota)activity.fail('Lượt quét đã dừng sau '+page.rows.length+'/'+quota+' bài mới. '+(page.detail||'Facebook chưa hiển thị thêm bài.')+' Bấm “Quét thêm” để thử tiếp.');status(pending.size?'Tìm thấy '+pending.size+' bài. Tick những bài muốn đưa vào tài liệu.':'Chưa tìm thấy bài. Mở tab Facebook vừa tạo để kiểm tra đăng nhập hoặc thử link bài lẻ.')}
 $('go').onclick=()=>run(async()=>{let x=parse($('source').value);character=null;showCharacter();commentLimit();cardStates.clear();delete $('selection').dataset.tracking;titleMap.clear();pending.clear();captionSnapshots.clear();$('bridge').hidden=true;$('selection').hidden=true;$('actions').hidden=true;$('doc').hidden=true;notes=[];$('notes').textContent='';posts=[];if(x.single)await collect([x.url]);else{profileURL=x.url;await profile(false)}});$('source').onkeydown=e=>{if(e.key==='Enter')$('go').click()};$('more').onclick=()=>run(()=>profile(true));$('all').onclick=()=>{document.querySelectorAll('#list input').forEach(x=>x.checked=true);selectionCount()};$('none').onclick=()=>{document.querySelectorAll('#list input').forEach(x=>x.checked=false);selectionCount()};$('start').onclick=()=>run(async()=>{let links=[...document.querySelectorAll('#list input:checked')].map(x=>x.value);if(!links.length)throw Error('Chọn ít nhất một bài.');$('selection').dataset.tracking='true';
 document.querySelectorAll('#list input').forEach(input=>input.disabled=true);
 for(const url of links) cardStage(url,'queued');
@@ -187,7 +194,11 @@ async function media(url){let u=new URL(url);if(u.protocol!=='https:'||!/(^|\.)(
 async function pic(u){let b=await createImageBitmap(await media(u)),s=Math.min(1,1600/Math.max(b.width,b.height)),c=new OffscreenCanvas(Math.max(1,Math.round(b.width*s)),Math.max(1,Math.round(b.height*s)));let ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(b,0,0,c.width,c.height);b.close();return {w:c.width,h:c.height,data:new Uint8Array(await (await c.convertToBlob({type:'image/jpeg',quality:.86})).arrayBuffer())}}
 async function collect(urls){posts=[];for(const [i,url] of urls.entries()){cardStage(url,'reading');status('Đang đọc bài '+(i+1)+'/'+urls.length+'…');try{let b=await readResearchPost(url,captionSnapshots.get(url));b.url=b.resolvedUrl||url;b.warnings=[];
 const warn=message=>{b.warnings.push(message);note(message)};
-if(b.captionState==='unreadable')warn('Chưa xác định được caption nguồn; không coi đây là bài vốn không có caption.');if(b.captionFallback)warn('Đã giữ caption lấy từ lượt quét trước cho bài này vì trang chi tiết chưa trả đủ chữ.');if(b.captionPartial)warn('Caption có thể còn bị rút gọn; kiểm tra nội dung trước khi dùng.');await fillTitles([b]);b.title=cachedTitle(b.url,b.body);if(b.stoppedEarly)warn(b.title+": Facebook chưa tải tiếp được bình luận.");b.pics=[];if(b.more&&b.gallery){try{let imgs=await retryRead(url,async()=>{const list=await scan('gallery');if(list.length<b.images.length)throw Error('Album chưa tải đủ');return list},{browser:true,source:b.gallery});if(imgs.length>=b.images.length)b.images=imgs;else warn(b.title+': album chỉ đọc được một phần.')}catch{warn(b.title+': chưa mở được album đầy đủ.')}}else if(b.more)warn(b.title+': chỉ lấy được ảnh đang hiển thị.');for(const u of b.images)try{b.pics.push({...await retryRead(url,()=>pic(u)),src:u})}catch{warn(b.title+': có ảnh không tải được.')}posts.push(b);cardStage(url,'ready',b.warnings.join(' '))}catch(e){cardStage(url,'failed',e.message);activity.fail('Chưa đọc được bài '+(i+1)+'. '+e.message);note(url+' — '+e.message)}}if(!posts.length)throw Error('Không có bài nào đọc được. Xem chi tiết bên dưới.');if(!character&&urls.length===1&&posts[0].authorURL){try{await openFB(posts[0].authorURL);await loadCharacter(tabId,posts[0].authorURL)}catch{note('Chưa đọc được trang cá nhân của tác giả.')}}await fetchCharacterPics();showVideoDownloads(posts);$('actions').hidden=false;status('Đã lấy '+posts.length+'/'+urls.length+' bài · '+posts.reduce((s,p)=>s+p.pics.length,0)+' ảnh · '+posts.reduce((s,p)=>s+p.comments.length,0)+' bình luận và phản hồi.');if($('provider').value==='meta'){note('Có thể áp dụng tiêu đề Meta AI trước khi xuất.');showBridge()}else if(configured())await exportDrive();else note('Để lưu vào Google Docs, bấm Sao chép và mở Google Docs, rồi nhấn Ctrl+V.')}
+if(b.captionState==='unreadable')warn('Chưa xác định được caption nguồn; không coi đây là bài vốn không có caption.');if(b.captionFallback)warn('Đã giữ caption lấy từ lượt quét trước cho bài này vì trang chi tiết chưa trả đủ chữ.');if(b.captionPartial)warn('Caption có thể còn bị rút gọn; kiểm tra nội dung trước khi dùng.');await fillTitles([b]);b.title=cachedTitle(b.url,b.body);if(b.unexpandedComments)warn(b.title+": Bỏ "+b.unexpandedComments+" bình luận Facebook chưa mở hết nội dung.");else if(b.stoppedEarly)warn(b.title+": Facebook chưa tải tiếp được bình luận.");b.pics=[];if(b.more&&b.gallery){try{let imgs=await retryRead(url,async()=>{const list=await scan('gallery');if(list.length<b.images.length)throw Error('Album chưa tải đủ');return list},{browser:true,source:b.gallery});if(imgs.length>=b.images.length)b.images=imgs;else warn(b.title+': album chỉ đọc được một phần.')}catch{warn(b.title+': chưa mở được album đầy đủ.')}}else if(b.more)warn(b.title+': chỉ lấy được ảnh đang hiển thị.');for(const u of b.images)try{b.pics.push({...await retryRead(url,()=>pic(u)),src:u})}catch{warn(b.title+': có ảnh không tải được.')}for(const c of b.comments)for(const item of c.attachments||[]){
+ if(!item.preview||!['image','gif','sticker'].includes(item.kind))continue;
+ try{item.pic={...await pic(item.preview),src:item.preview};}catch{}
+}
+posts.push(b);cardStage(url,'ready',b.warnings.join(' '))}catch(e){cardStage(url,'failed',e.message);activity.fail('Chưa đọc được bài '+(i+1)+'. '+e.message);note(url+' — '+e.message)}}if(!posts.length)throw Error('Không có bài nào đọc được. Xem chi tiết bên dưới.');if(!character&&urls.length===1&&posts[0].authorURL){try{await openFB(posts[0].authorURL);await loadCharacter(tabId,posts[0].authorURL)}catch{note('Chưa đọc được trang cá nhân của tác giả.')}}await fetchCharacterPics();showVideoDownloads(posts);$('actions').hidden=false;status('Đã lấy '+posts.length+'/'+urls.length+' bài · '+posts.reduce((s,p)=>s+p.pics.length,0)+' ảnh · '+posts.reduce((s,p)=>s+p.comments.length,0)+' bình luận và phản hồi.');if($('provider').value==='meta'){note('Có thể áp dụng tiêu đề Meta AI trước khi xuất.');showBridge()}else if(configured())await exportDrive();else note('Để lưu vào Google Docs, bấm Sao chép và mở Google Docs, rồi nhấn Ctrl+V.')}
 function configured(){return !!chrome.runtime.getManifest().oauth2?.client_id}
 async function token(){if(!configured())throw Error('Chưa có OAuth Client ID cho tiện ích. Mở “Hướng dẫn kết nối”, cấu hình một lần rồi bấm Đồng bộ Drive.');let x=await chrome.identity.getAuthToken({interactive:true});return x.token||x}
 async function api(path,t,options={}){let res=await fetch('https://www.googleapis.com/'+path,{...options,headers:{Authorization:'Bearer '+t,...options.headers}});let j=await res.json();if(!res.ok){if(res.status===401)await chrome.identity.removeCachedAuthToken({token:t});throw Object.assign(Error(j.error?.message||'Drive HTTP '+res.status),{status:res.status})}return j}

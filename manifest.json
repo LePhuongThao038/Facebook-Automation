@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Facebook Desk K-Global",
-  "version": "3.8.7",
+  "version": "3.8.8",
   "description": "Quản lý nội dung, lịch đăng và bản nháp duyệt thủ công. Kết nối Gemini, Claude và API tương thích OpenAI.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -9,6 +9,7 @@
     "alarms",
     "notifications",
     "scripting",
+    "identity",
     "sidePanel",
     "clipboardWrite",
     "webNavigation",
@@ -18,6 +19,11 @@
   "host_permissions": [
     "https://www.facebook.com/*",
     "https://docs.google.com/*",
+    "https://*.fbcdn.net/*",
+    "https://*.fbsbx.com/*",
+    "https://www.googleapis.com/*",
+    "https://docs.googleapis.com/*",
+    "http://127.0.0.1:47832/*",
     "https://*.googleusercontent.com/*",
     "https://generativelanguage.googleapis.com/*",
     "https://gemini.google.com/*",
@@ -39,9 +45,7 @@
   "side_panel": {
     "default_path": "dashboard.html"
   },
-  "icons": {
-    "128": "icon.png"
-  },
+  "icons": {"128": "kglobal-icon.png"},
   "content_scripts": [
     {
       "matches": [
@@ -54,5 +58,5 @@
       "run_at": "document_start"
     }
   ],
-  "version_name": "3.8.7 · Tự đăng (đồng hồ hẹn giờ, chạy thử, album, video, caption)"
+  "version_name": "3.8.8 · Tự đăng (đồng hồ hẹn giờ, chạy thử, album, video, caption)"
 }

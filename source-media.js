@@ -2,6 +2,21 @@
 export function refreshSourceMedia(d,old,next){
  const jobs=(d.bot?.jobs||[]).filter(j=>j.postId===old.id);
  if(old.state==='success'||jobs.some(j=>j.state==='success'))return 'published';
+ if(next.sourceKind==='share'){
+  if(jobs.some(j=>['running','verifying','unknown','partial'].includes(j.state))){
+   old.mediaRefreshPending=true;
+   return 'pending';
+  }
+  const snapshot=structuredClone(next);
+  const edited=old.sourceKind==='share'&&old.captionEdited;
+  const caption=edited?{text:old.text,blocks:old.blocks,captionEdited:true,captionState:old.captionState,captionPartial:old.captionPartial}:{captionEdited:false};
+  Object.assign(old,snapshot,caption,{state:'draft',original:structuredClone(next),mediaRefreshPending:false});
+  for(const job of jobs.filter(job=>job.state==='queued')){
+   job.state='cancelled';
+   job.stage='source-media-refreshed';
+  }
+  return 'refreshed';
+ }
  // 0.2.26.3: bài ảnh không được giữ media video dư thừa từ lần quét cũ.
  if(next.sourceKind==='post'&&!next.missingVideo){
   const hadVideo=(old.media||[]).some(m=>m.type==='video');

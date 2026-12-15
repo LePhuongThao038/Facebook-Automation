@@ -17,6 +17,15 @@ export function stageMediaChunk(payload){
   if(payload.jobId&&(document.documentElement.dataset.facebookDeskJob!==payload.jobId||document.documentElement.dataset.facebookDeskToken!==payload.token))throw Error('Lượt tải media đã dừng hoặc đổi.');
   const files=globalThis.__deskStagedFiles??=new Map();for(const [key,value] of files)if(value.at<Date.now()-900000)files.delete(key);
   if(payload.clear){for(const id of payload.ids||[])files.delete(id);return {ok:true};}
+  if(Array.isArray(payload.parts)){
+   if(payload.parts.length<1||payload.parts.length>4||!Number.isInteger(payload.index))throw Error('Lô phần media không hợp lệ.');
+   let result;
+   for(const [offset,base64] of payload.parts.entries()){
+    result=stageMediaChunk({jobId:payload.jobId,token:payload.token,file:payload.file,index:payload.index+offset,base64});
+    if(!result.ok)return result;
+   }
+   return result;
+  }
   const f=payload.file;if(!f||!f.transferId||!Number.isInteger(f.chunks)||f.chunks<1||f.size>240*1024*1024)throw Error('Tệp chia phần không hợp lệ.');
   if(payload.index===0)files.set(f.transferId,{parts:[],size:0,next:0,at:Date.now(),expected:f.size});
   const record=files.get(f.transferId);if(!record||record.next!==payload.index||payload.index>=f.chunks)throw Error('Sai thứ tự phần media.');

@@ -55,6 +55,11 @@ function researchLines(posts,mode,offset=0){
    const number=offset+i+1;
    if(section.kind==='posts'){
     lines.push({t:'Bài '+number,h:true},{t:'Mã nguồn: '+post.url});
+    if(post.sourceKind==='share'||post.sharedOriginalUrl){
+     lines.push({t:'Loại bài: share'});
+     if(post.sharedOriginalUrl)lines.push({t:'Link gốc được chia sẻ: '+post.sharedOriginalUrl,url:post.sharedOriginalUrl});
+     if(post.sharedOriginalUnavailable)lines.push({t:'Trạng thái bài gốc: không khả dụng'});
+    }
     if(post.location)lines.push({t:'Địa điểm: '+post.location});
     lines.push({t:'Trạng thái caption: '+(post.body?.trim()?'present':post.captionState==='no_caption'?'no_caption':'unreadable')},{t:'Kiểm tra caption: '+JSON.stringify({partial:Boolean(post.captionPartial),evidence:post.captionEvidence||'source-text'})});
     lines.push({t:'Nội dung bài:'},{t:post.body||''});
@@ -67,7 +72,14 @@ function researchLines(posts,mode,offset=0){
     if(post.video){const kind=post.sourceKind==='reel'||/\/reels?\//i.test(post.url)?'reel':'video';const links=(post.videoLinks||[]).filter(link=>{try{const u=new URL(link);return /\/(?:reels?|videos)\//.test(u.pathname)||(/^\/watch\/?$/.test(u.pathname)&&u.searchParams.has('v'));}catch{return false}});const imageOnly=(post.pics||[]).length>0&&!links.length;if(imageOnly){lines.push({t:'Loại bài: post'});lines.push({t:'Kiểm tra media: bài có ảnh, chưa xác nhận video; không xuất Media JSON.'});}else{lines.push({t:'Loại bài: '+kind});if(!links.length&&/\/(?:posts|permalink\.php|story\.php|share\/p)\//.test(post.url))lines.push({t:'Kiểm tra media: chưa xác nhận link video riêng; chưa xuất Media JSON để tránh dựng từ link bài viết.'});for(const link of links)lines.push({t:'Media JSON: '+JSON.stringify({schema:'desk.media/1',kind:/\/reels?\//i.test(link)||(kind==='reel'&&links.length===1)?'reel':'video',sourceUrl:link})});}}
    }else{
     lines.push({t:'Bình luận bài '+number,h:true});
-    for(const c of post.comments||[])lines.push({t:c.name+': '+c.text,depth:c.depth||0});
+    for(const c of post.comments||[]){
+     const depth=c.depth||0;
+     lines.push({t:c.name+': '+c.text,depth});
+     for(const {kind,url,preview,pic} of c.attachments||[]){
+      lines.push({t:'Media bình luận JSON: '+JSON.stringify({kind,url,...(preview&&{preview})}),url,depth:depth+1});
+      if(pic)lines.push({t:'',im:pic,commentImage:true,depth:depth+1});
+     }
+    }
    }
   });
  }
