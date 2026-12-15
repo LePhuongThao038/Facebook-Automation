@@ -36,6 +36,14 @@ export async function nativeSaveCSV(csv,name,profile){
   return await send({action:'csv-commit',chunks});
  }finally{port.disconnect();}
 }
+// 3.8.8: file link bài đã đăng, một file cho mỗi nick nguồn (tên lấy từ "Tên:" trong mục Thông tin nhân vật của Docs).
+// Một cột, mỗi dòng một bài theo thứ tự trong Docs; bài chưa đăng hoặc lỗi để trống.
+export function linkCSVs(d){
+ const groups=new Map();
+ for(const p of d?.posts||[]){const name=String(p.sourceName||'').trim()||'Chưa rõ tên nick';if(!groups.has(name))groups.set(name,[]);groups.get(name).push(p);}
+ const cell=v=>{v=String(v||'');return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+ return [...groups].map(([name,posts])=>{posts.sort((a,b)=>String(a.sourceKey).localeCompare(String(b.sourceKey))||(a.number||0)-(b.number||0));const done=p=>['success','verifying','partial','unknown'].includes(p.state)&&p.postUrl?p.postUrl:'';return [name,'\ufeffLink bài đã đăng\r\n'+posts.map(p=>cell(done(p))+'\r\n').join('')];});
+}
 export function createCSVAutosave(){
  let timer,inFlight=null;
  const schedule=(delay=3000)=>{if(!timer)timer=setTimeout(()=>{timer=null;void flush();},delay);};
@@ -50,10 +58,12 @@ export function createCSVAutosave(){
    const actor=saved.deskV2.bot?.actor;const label=await accountFileLabel(actor,saved.deskPersonas);
    const csv=await exportProgressV3(saved.deskV2);const result=await nativeSaveCSV(csv,label,profile);
    await chrome.storage.local.set({deskAutosaveStatus:{ok:true,at:new Date().toISOString(),path:result.path,label}});
+   try{const files=[];for(const [name,csv] of linkCSVs(saved.deskV2)){const r=await nativeSaveCSV(csv,'Link bài đã đăng – '+name,profile);files.push(r.path);}await chrome.storage.local.set({deskLinksStatus:{ok:true,at:new Date().toISOString(),files}});}
+   catch(error){await chrome.storage.local.set({deskLinksStatus:{ok:false,error:error.message,at:new Date().toISOString()}});}
    const latest=await chrome.storage.local.get('deskAutosaveDirty');if(latest.deskAutosaveDirty===revision)await chrome.storage.local.remove('deskAutosaveDirty');else schedule(15000);
   }catch(error){await chrome.storage.local.set({deskAutosaveStatus:{ok:false,error:error.message,at:new Date().toISOString()}});}
  }
- const progressKey=d=>JSON.stringify({posts:(d?.posts||[]).map(p=>[p.id,p.state,p.text,p.postUrl,p.sourceKey,p.sourceUrl,p.sourceCaption,p.captionPartial,p.time,p.location,p.feeling,p.withPeople,(p.media||[]).map(m=>[m.id,m.type,String(m.url||'').length,String(m.url||'').slice(0,200)]),p.comments]),jobs:(d?.bot?.jobs||[]).map(j=>[j.id,j.postId,j.state,j.dueAt,j.submittedAt,j.postUrl,j.error]),actor:d?.bot?.actor,settings:d?.settings});
+ const progressKey=d=>JSON.stringify({posts:(d?.posts||[]).map(p=>[p.id,p.state,p.text,p.postUrl,p.sourceKey,p.sourceName,p.sourceUrl,p.sourceCaption,p.captionPartial,p.time,p.location,p.feeling,p.withPeople,(p.media||[]).map(m=>[m.id,m.type,String(m.url||'').length,String(m.url||'').slice(0,200)]),p.comments]),jobs:(d?.bot?.jobs||[]).map(j=>[j.id,j.postId,j.state,j.dueAt,j.submittedAt,j.postUrl,j.error]),actor:d?.bot?.actor,settings:d?.settings});
  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&(changes.deskAutosaveContext||(changes.deskV2&&progressKey(changes.deskV2.oldValue)!==progressKey(changes.deskV2.newValue)))){void chrome.storage.local.set({deskAutosaveDirty:crypto.randomUUID()}).then(()=>schedule());}});
  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='desk-csv-autosave')void flush();});
  void chrome.alarms.create('desk-csv-autosave',{periodInMinutes:1});

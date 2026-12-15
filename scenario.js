@@ -51,6 +51,8 @@ export function docsSource(value){
 }
 export function safeUrl(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}}
 export function fbUrl(value){let u;try{u=new URL(value);}catch{throw Error('Địa chỉ Facebook chưa có hoặc sai định dạng. Chờ trang tải xong rồi thử lại.');}if(u.protocol!=='https:'||u.hostname!=='www.facebook.com'||u.username||u.password)throw Error('Dùng liên kết https://www.facebook.com/…');return u.href;}
+// 3.8.8: "Ngày đăng gốc: 15/09/2025 21:03 (GMT+7)" do Post Research ghi. Trả ISO, hoặc '' nếu không đọc được.
+export function originalDateIso(value){const m=String(value||'').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);if(!m)return '';const t=Date.UTC(+m[3],+m[2]-1,+m[1],+m[4]-7,+m[5]);return Number.isFinite(t)&&t<Date.now()?new Date(t).toISOString():'';}
 export function parseTime(value){
  const v=(value||'').trim();if(!v)return {kind:'now',iso:''};
  let iso=v;
@@ -71,14 +73,14 @@ export function splitPosts(blocks,source){
  for(const block of blocks){
   const text=(block.runs||[]).map(r=>r.text||'').join('').trim();
   const heading=text.match(/^Bài\s+(\d+)\s*[:.\-]?\s*$/i);
-  if(heading){current={id:source.key+':bai-'+heading[1],sourceKey:source.key,sourceUrl:source.url,number:Number(heading[1]),title:'',location:'',feeling:'',withPeople:'',time:'',blocks:[],comments:[],notes:[],media:[],sourceImageCount:0,state:'draft',createdAt:new Date().toISOString()};result.push(current);comments=false;pendingVideo=false;continue;}
+  if(heading){current={id:source.key+':bai-'+heading[1],sourceKey:source.key,sourceUrl:source.url,sourceName:source.ownerName||'',number:Number(heading[1]),title:'',location:'',feeling:'',withPeople:'',time:'',blocks:[],comments:[],notes:[],media:[],sourceImageCount:0,state:'draft',createdAt:new Date().toISOString()};result.push(current);comments=false;pendingVideo=false;continue;}
   if(!current){if(text)preamble.push(text);continue;}
   if(!comments&&/^(timeline|lịch đăng|lịch trình|kế hoạch đăng)\s*:/i.test(text)){current.timelineText=(current.timelineText||'')+'\n'+text;continue;}
   if(/^(?:Phần\s+)?(?:comment|bình luận)\s*:/i.test(text)){comments=true;const tail=text.replace(/^(?:Phần\s+)?(?:comment|bình luận)\s*:/i,'').trim();if(tail){current.comments.push(tail);(current.commentDepths??=[]).push(block.depth||0);}continue;}
   if(comments){if(/^(?:Liên kết hội thoại|Tình trạng hội thoại)\s*:/i.test(text))continue;if(text&&!/^[-—_]+$/.test(text)){current.comments.push(text);(current.commentDepths??=[]).push(block.depth||0);}continue;}
   for(const r of block.runs||[])if(Object.hasOwn(r,'image')&&!r.emoji){current.sourceImageCount++;const url=imageSourceUrl(r.image);if(url)current.media.push({type:'image',url,caption:r.alt||''});else current.mediaReadError=true;}
-  const meta=text.match(/^(Tiêu đề|Tiêu đều|Địa điểm|Cảm xúc|Với ai|Thời gian đăng)\s*:\s*([\s\S]*)$/i);
-  if(meta){const names={'tiêu đề':'title','tiêu đều':'title','địa điểm':'location','cảm xúc':'feeling','với ai':'withPeople','thời gian đăng':'time'};current[names[meta[1].toLowerCase()]]=stripNote(meta[2],current.notes).trim();continue;}
+  const meta=text.match(/^(Tiêu đề|Tiêu đều|Địa điểm|Cảm xúc|Với ai|Thời gian đăng|Ngày đăng gốc)\s*:\s*([\s\S]*)$/i);
+  if(meta){const names={'tiêu đề':'title','tiêu đều':'title','địa điểm':'location','cảm xúc':'feeling','với ai':'withPeople','thời gian đăng':'time','ngày đăng gốc':'originalDate'};current[names[meta[1].toLowerCase()]]=stripNote(meta[2],current.notes).trim();continue;}
   if(/^(?:Phần\s+)?(?:nội dung(?: bài)?|phần chữ|phần ảnh)\s*:?$/i.test(text))continue;
   if(/^Ghi chú AI\s*:/i.test(text)){current.notes.push(text.replace(/^Ghi chú AI\s*:/i,''));continue;}
   const videoHeading=/^(?:(?:Phần|Link|Tệp|File)\s+)?(?:Video|Reels?)(?:\s+(?:nguồn|gốc|tải xuống))?\s*:/i.test(text);
@@ -97,7 +99,7 @@ export function splitPosts(blocks,source){
   if(/mô tả ảnh lẻ/i.test(text)&&current.media.length){current.media.at(-1).caption=runs.map(r=>r.text).join('').trim();continue;}
   if(runs.some(r=>r.text.trim())||(!text&&current.blocks.length))current.blocks.push({runs});
  }
- const seen=new Set();for(const p of result){if(seen.has(p.id))throw Error('Có nhiều mục Bài '+p.number+' trùng nhau. Hãy đánh số riêng trong nguồn.');seen.add(p.id);while(p.blocks.length&&!p.blocks.at(-1).runs.some(r=>r.text.trim()))p.blocks.pop();p.text=plainText(p);fillMissingContent(p);cleanCaption(p);if(!p.title){p.title='Bài '+p.number;p.titleAuto=true;}p.timing=parseTime(p.time);p.media=p.media.map((m,i)=>({...m,id:p.id+':media-'+i}));}
+ const seen=new Set();for(const p of result){if(seen.has(p.id))throw Error('Có nhiều mục Bài '+p.number+' trùng nhau. Hãy đánh số riêng trong nguồn.');seen.add(p.id);while(p.blocks.length&&!p.blocks.at(-1).runs.some(r=>r.text.trim()))p.blocks.pop();p.text=plainText(p);fillMissingContent(p);cleanCaption(p);if(!p.title){p.title='Bài '+p.number;p.titleAuto=true;}p.timing=parseTime(p.time);p.originalDateIso=originalDateIso(p.originalDate);p.media=p.media.map((m,i)=>({...m,id:p.id+':media-'+i}));}
  if(!result.length)throw Error('Không thấy tiêu đề “Bài 1”, “Bài 2”… Kiểm tra thẻ Docs và quyền xem tài liệu.');const scheduleContext=preamble.join('\n');if(scheduleContext.length>20000)throw Error('Phần lịch chung quá dài; tách thành nguồn nhỏ hơn.');for(const p of result)p.scheduleContext=scheduleContext;return result;
 }
 function splitStructuredPosts(blocks,source){
@@ -105,7 +107,9 @@ function splitStructuredPosts(blocks,source){
  for(const b of blocks){const text=(b.runs||[]).map(r=>r.text||'').join('').trim();
   if(/^Phần 1\s*[–—-]\s*Bài viết$/i.test(text)){section='posts';number=null;continue;}
   if(/^Phần 2\s*[–—-]\s*Bình luận$/i.test(text)){section='comments';number=null;continue;}
-  if(/^Mục lục bài gốc$|^Thông tin nhân vật$/i.test(text)){section='';number=null;continue;}
+  if(/^Mục lục bài gốc$|^Thông tin nhân vật$/i.test(text)){section=/nhân vật/i.test(text)?'character':'';number=null;continue;}
+  // 3.8.8: tên nick trong mục "Thông tin nhân vật" (Post Research), dùng đặt tên file link bài đã đăng.
+  if(section==='character'){const name=text.match(/^Tên\s*:\s*(.+)$/i);if(name&&!source.ownerName)source.ownerName=name[1].trim().slice(0,90);continue;}
   if(section==='posts'){
    const heading=text.match(/^Bài\s+(\d+)\s*$/i);if(heading)number=Number(heading[1]);
    if(/^Mã nguồn\s*:/i.test(text)){if(number)sources.set(number,safeUrl(text.replace(/^Mã nguồn\s*:\s*/i,'')));continue;}

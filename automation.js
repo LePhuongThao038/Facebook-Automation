@@ -196,7 +196,7 @@ export function createAutomation({db,write,lock,event,mediaFile,mediaChunk,media
     const due=instant?now:Date.parse(msg.dueAt);
     if(!Number.isFinite(due)||(!instant&&due<=now))throw Error('Chọn ngày giờ trong tương lai.');
     const j=previous||createJob({...post,time:''},{target:actor.url},actor,b.jobs);
-    Object.assign(j,{dueAt:new Date(due).toISOString(),backdate:false,requestedTime:null,minGapMs:0,scheduleMode:instant?'now':'manual',cardScheduled:true,dryRun});
+    const original=!dryRun&&post.sourceKind!=='share'&&post.originalDateIso||'';Object.assign(j,{dueAt:new Date(due).toISOString(),backdate:Boolean(original),requestedTime:original||null,minGapMs:0,scheduleMode:instant?'now':'manual',cardScheduled:true,dryRun});
     if(!previous)b.jobs.push(j);
     if(!b.enabled){b.cardsOnly=true;for(const other of b.jobs)if(other!==j)other.cardScheduled=false;}
     b.enabled=true;b.actor=actor;b.plan=null;post.state='queued';

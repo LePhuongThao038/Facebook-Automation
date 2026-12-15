@@ -152,6 +152,7 @@ async function handle(msg,sender){
   if(msg.type==='autosave-context'){const title=String(msg.title||'').slice(0,200);const old=(await chrome.storage.local.get('deskAutosaveContext')).deskAutosaveContext;if(old?.title!==title)await chrome.storage.local.set({deskAutosaveContext:{title}});return true;}
   if(msg.type==='autosave-flush'){await chrome.storage.local.set({deskAutosaveDirty:crypto.randomUUID()});await csvAutosave.flush();await csvAutosave.flush();const saved=await chrome.storage.local.get(['deskAutosaveStatus','deskAutosaveDirty']);return {...saved.deskAutosaveStatus,pending:Boolean(saved.deskAutosaveDirty)};}
   if(msg.type==='autosave-download')return exportProgressV3(await db());
+  if(msg.type==='autosave-set'){const result=await chrome.runtime.sendNativeMessage('com.facebookdesk.media',{action:'autosave-set',path:String(msg.path||'').slice(0,400)});if(!result?.ok)throw Error(result?.error||'Không đổi được thư mục tự lưu.');await chrome.storage.local.set({deskAutosaveDirty:crypto.randomUUID()});return result;}
   if(msg.type==='autosave-folder'||msg.type==='autosave-location'){const result=await chrome.runtime.sendNativeMessage('com.facebookdesk.media',{action:msg.type==='autosave-folder'?'autosave-open':'autosave-info'});if(!result?.ok)throw Error(result?.error||'Không mở được thư mục tự lưu.');return result;}
   throw Error('Tác vụ tự lưu không hợp lệ.');
  }

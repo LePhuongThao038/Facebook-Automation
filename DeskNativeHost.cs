@@ -17,7 +17,10 @@ public class DeskNativeHost {
  static int next;
  static byte[] Read(Stream stream,int count){byte[] data=new byte[count];int at=0;while(at<count){int n=stream.Read(data,at,count-at);if(n==0)throw new EndOfStreamException();at+=n;}return data;}
  static string Text(Dictionary<string,object> r,string key){return r.ContainsKey(key)?Convert.ToString(r[key]):"";}
- static string Folder(){string p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"FacebookDesk\Autosave");Directory.CreateDirectory(p);return p;}
+ // 3.8.8: thư mục tự lưu do người dùng chọn, ghi trong %LOCALAPPDATA%\FacebookDesk\autosave-folder.txt. Không có hoặc lỗi thì dùng mặc định.
+ static string DefaultFolder(){return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"FacebookDesk\Autosave");}
+ static string Setting(){return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"FacebookDesk\autosave-folder.txt");}
+ static string Folder(){string p=DefaultFolder();try{if(File.Exists(Setting())){string c=File.ReadAllText(Setting()).Trim();if(c.Length>0&&Path.IsPathRooted(c))p=c;}}catch{}Directory.CreateDirectory(p);return p;}
  static void Abort(){if(writer!=null){writer.Dispose();writer=null;}if(temporary!=null&&File.Exists(temporary))File.Delete(temporary);temporary=null;}
  static object Handle(Dictionary<string,object> r,string origin){
   string action=Text(r,"action");
@@ -38,7 +41,16 @@ public class DeskNativeHost {
    var config=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"FacebookDesk\comments\admin.json")));
    string secret=Convert.ToString(config["adminToken"]);if(secret.Length<32)throw new Exception("Invalid coordinator credential");return new {ok=true,endpoint="http://127.0.0.1:47834/rpc",adminToken=secret};
   }
-  if(action=="autosave-info"){return new {ok=true,path=Folder()};}
+  if(action=="autosave-info"){return new {ok=true,path=Folder(),defaultPath=DefaultFolder()};}
+  if(action=="autosave-set"){
+   string wanted=Text(r,"path").Trim().Trim('"');
+   if(wanted.Length==0){if(File.Exists(Setting()))File.Delete(Setting());return new {ok=true,path=Folder()};}
+   wanted=Environment.ExpandEnvironmentVariables(wanted);
+   if(!Path.IsPathRooted(wanted)||wanted.StartsWith(@"\\"))throw new Exception("Cần đường dẫn đầy đủ trên máy, ví dụ D:\\FB Desk\\Autosave");
+   wanted=Path.GetFullPath(wanted);if(wanted.Length>180)throw new Exception("Đường dẫn quá dài");
+   Directory.CreateDirectory(wanted);string probe=Path.Combine(wanted,".desk-write-test");File.WriteAllText(probe,"ok");File.Delete(probe);
+   Directory.CreateDirectory(Path.GetDirectoryName(Setting()));File.WriteAllText(Setting(),wanted,new UTF8Encoding(false));return new {ok=true,path=wanted};
+  }
   if(action=="autosave-open"){string folder=Folder();Process.Start(new ProcessStartInfo("explorer.exe","\""+folder+"\""){UseShellExecute=true});return new {ok=true,path=folder};}
   if(action=="csv-begin"){
    Abort();string profile=Text(r,"profile");if(!Regex.IsMatch(profile,@"^[a-z0-9-]{36}$"))throw new Exception("Invalid profile key");

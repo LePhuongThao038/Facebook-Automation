@@ -45,7 +45,7 @@ export function createJob(post,settings,actor,existing,now=Date.now()){
  const tags=peopleList(post.withPeople);if(tags.length>20)throw Error('Tối đa 20 người mỗi bài. Tách mỗi người bằng dấu ; hoặc xuống dòng.');
  const target=fbUrl(post.sourceKind==='share'?actor.url:settings.target||actor.url);
  if(post.sourceKind==='share'&&time.kind==='past')throw Error('Không hỗ trợ đổi ngày cho lượt chia sẻ.');
- return {id:crypto.randomUUID(),token:crypto.randomUUID(),postId:post.id,post:structuredClone(post),expectedMedia:post.media.map(m=>m.type),target,audience:'default',actor:structuredClone(actor),tags,state:'queued',stage:'queued',dueAt:time.kind==='future'?time.iso:new Date(now).toISOString(),requestedTime:time.iso,backdate:time.kind==='past',createdAt:new Date(now).toISOString(),attempt:1,evidence:[],postUrl:'',submittedAt:null};
+ return {id:crypto.randomUUID(),token:crypto.randomUUID(),postId:post.id,post:structuredClone(post),expectedMedia:post.media.map(m=>m.type),target,audience:'default',actor:structuredClone(actor),tags,state:'queued',stage:'queued',dueAt:time.kind==='future'?time.iso:new Date(now).toISOString(),requestedTime:time.kind==='past'?time.iso:(post.sourceKind!=='share'&&post.originalDateIso)||time.iso,backdate:time.kind==='past'||Boolean(post.sourceKind!=='share'&&post.originalDateIso),createdAt:new Date(now).toISOString(),attempt:1,evidence:[],postUrl:'',submittedAt:null};
 }
 export function dueJob(jobs,now=Date.now()){return jobs.filter(j=>j.state==='queued'&&Date.parse(j.dueAt)<=now).sort((a,b)=>Date.parse(a.dueAt)-Date.parse(b.dueAt))[0]||null;}
 export function botDefaults(){return {enabled:false,actor:null,runnerTabId:null,jobs:[],lastFinishedAt:0};}

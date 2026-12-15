@@ -47,3 +47,31 @@ Trước đây Post Research chỉ lưu ảnh bìa của "Tin nổi bật", khô
 - ĐĂNG STORY có thêm ô link Google Docs và nút **↓ Lấy tin từ Docs**. Nút này đọc Docs bằng phiên Google của Chrome Profile, lấy mọi dòng `desk.story/1` rồi thêm thành tin. Docs có nhiều tab thì dùng link có `tab=…`.
 - Bỏ đồng hồ xoay ở phần Sắp lịch, thay bằng ô nhập: Giờ bắt đầu (để trống hoặc giờ đã qua = đăng ngay), Mỗi bài cách (phút), Lệch ngẫu nhiên (giây). v2.js không phải sửa.
 - `tests/dial-387.mjs` viết cho đồng hồ cũ nên không còn đúng.
+
+## Ảnh giữ nguyên độ nét gốc (Post Research 0.2.26.11)
+
+- Trước đây mọi ảnh bài viết bị thu về tối đa 1600px và nén lại JPEG 86% trước khi đưa vào Docs/Word (ảnh 2000×1414 còn 1600×1131, 761 KB còn 618 KB).
+- Giờ ảnh JPEG từ Facebook được giữ nguyên từng byte, đúng kích thước gốc. Ảnh định dạng khác đổi sang JPEG chất lượng cao nhất, không thu nhỏ. Chỉ thu nhỏ khi ảnh vượt 25 megapixel (giới hạn của Google Docs).
+- Đã thử trên ảnh thật của một Page: kết quả trùng từng byte với ảnh gốc.
+- Video: yt-dlp đã chọn đúng bản cao nhất (1080p) trên 2 video thử, không cần sửa.
+
+## Đăng lại bài và đổi ngày về ngày gốc · tự lưu link bài đã đăng
+
+**Post Research:** mỗi bài có thêm dòng `Ngày đăng gốc: dd/mm/yyyy hh:mm (GMT+7)` trong Docs. Giờ này đọc từ dữ liệu Facebook nhúng trong trang bài (`creation_time`, hoặc `backdated_time` nếu bài gốc đã lùi ngày). Post Research chỉ lấy mốc nằm cạnh mã bài, để không lấy nhầm giờ của bình luận hay bài gợi ý. Thử trên bài NASA: ra 8/12/2026 03:30, khớp với "1 tuần" hiển thị trên Facebook.
+
+**FB Desk:**
+- Đọc dòng `Ngày đăng gốc`. Bài có dòng này thì đăng theo lịch như bình thường, rồi đổi ngày về ngày gốc ngay sau khi đăng, trước khi tới bài kế.
+- Trình tự: chờ 60–120 giây, mở bài, … → Edit date, chọn ngày trên lịch, chọn mốc giờ gần nhất (Facebook chỉ có bước 15 phút), rồi bấm Done.
+- Xác nhận bằng phản hồi lưu của Facebook (`backdated_time`), không dựa vào ngày hiển thị trên bài vì ngày này cập nhật chậm.
+- Thao tác `backdate` cũ được viết cho hộp thoại kiểu cũ (ô chọn năm/tháng/ngày và nút Save) nên không chạy với Facebook hiện tại. Đã viết lại theo hộp thoại thật. Gõ chữ vào ô Date không được Facebook nhận, nên bot chọn ngày trên lịch.
+- Đổi ngày lỗi không làm hỏng lượt đăng: bài được ghi "Cần xác nhận" kèm lý do. Hàng chờ chạy tiếp.
+- Đã chạy thử trọn thao tác trên bài thật (nick Mai Anh qua GPM): Facebook xác nhận 15/9/2026 21:00.
+
+**Tự lưu link bài đã đăng:**
+- File `Link bài đã đăng – <tên nick trong Docs>.csv`, mỗi nick nguồn một file. Tên lấy từ dòng "Tên:" trong mục Thông tin nhân vật của Docs.
+- Một cột, mỗi bài một dòng theo thứ tự trong Docs. Bài chưa đăng hoặc lỗi để trống.
+- File được ghi cùng lúc với CSV tiến độ.
+- Thẻ "Tự lưu tiến trình & CSV" hiện đường dẫn file. Nút **Đổi thư mục…** cho chọn thư mục lưu khác, để trống thì về thư mục mặc định.
+- Bộ nối Windows (`DeskNativeHost.cs`) có thêm thao tác `autosave-set`. Thư mục được ghi vào `%LOCALAPPDATA%\FacebookDesk\autosave-folder.txt`. Bản exe cũ đã sao lưu cạnh bản mới (đuôi `.bak-…`).
+
+**Chưa kiểm tra:** chạy trọn một hàng chờ thật (đăng → đổi ngày → bài kế), Facebook giao diện tiếng Việt (tên tháng và nút), bài Reel/video, lùi về năm trước.

@@ -166,7 +166,19 @@ await action('commit',{applied});proof.audienceMode='default';submitted=true;
   }
   url=verification.url||'';proof={...proof,textMatch:verification.textMatch,authorMatch:verification.authorMatch,source:verification.source||'Trang cá nhân'};
   if(j.backdate&&!url){await rpc('runner-finish',{...auth,result:{state:'partial',url:'',...proof,message:'Đã đăng nhưng chưa lấy được link nên chưa đổi ngày. Kiểm tra bài trên Facebook.'}});completed=true;status.textContent='Đã đăng (thiếu link): '+j.post.title;return;}
-  if(j.backdate){await checkpoint('Đổi ngày bài đã đăng');await chrome.tabs.update(tabId,{url});await loaded(tabId);const result=await action('backdate',{url,requestedTime:j.requestedTime});proof.dateVerified=result.dateVerified;}
+  // 3.8.8: đổi ngày ngay sau khi đăng, trong khoảng nghỉ trước bài kế. Chờ 60–120 giây cho Facebook ghi nhận bài, rồi mở bài,
+  // gắn bộ bắt phản hồi lưu (backdated_time) vào trang và chạy hộp Edit date. Lỗi đổi ngày không làm hỏng lượt đăng: bài vẫn
+  // được ghi đã đăng, kèm ghi chú "chưa đổi ngày" để kiểm tra.
+  if(j.backdate){
+   await checkpoint('Chờ Facebook ghi nhận bài trước khi đổi ngày');await sleep(60000+Math.floor(Math.random()*60000));
+   await checkpoint('Đổi ngày bài đã đăng');
+   try{
+    await chrome.tabs.update(tabId,{url});await loaded(tabId);await sleep(3000);
+    await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>{if(window.__deskBackdateHook)return;window.__deskBackdateHook=true;const seen=text=>{const m=String(text||'').match(/"timeline_story_backdate"[\s\S]{0,400}?"backdated_time":\{"time":(\d+)/);if(m)document.documentElement.setAttribute('data-desk-backdate',JSON.stringify({time:Number(m[1])}));};const open=XMLHttpRequest.prototype.open,send=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.send=function(...a){this.addEventListener('load',()=>{try{seen(this.responseText);}catch{}});return send.apply(this,a);};const f=window.fetch;window.fetch=async(...a)=>{const r=await f(...a);try{r.clone().text().then(seen,()=>{});}catch{}return r;};}});
+    const result=await action('backdate',{url,requestedTime:j.requestedTime});proof.dateVerified=Boolean(result.dateVerified);proof.backdatedTo=result.savedTime||'';
+   }catch(e){proof.dateVerified=false;proof.backdateError=String(e.message||e).slice(0,300);}
+   if(!proof.dateVerified){await rpc('runner-finish',{...auth,result:{state:'partial',url,...proof,message:'Đã đăng nhưng chưa đổi được ngày: '+(proof.backdateError||'chưa xác nhận')+'. Bài vẫn giữ trên Facebook; đổi tay hoặc chạy lại đổi ngày.'}});completed=true;status.textContent='Đã đăng, chưa đổi ngày: '+j.post.title;return;}
+  }
   await rpc('runner-finish',{...auth,result:{state:'success',url,...proof,message:url?'Bot đã đăng và xác minh tác giả, nội dung, permalink'+(j.backdate?' và ngày giờ.':'.'):'Đã đăng: Facebook đã nhận bài (hộp soạn đóng sau khi bấm Đăng). Chưa lấy được link, bot sẽ tự tìm lại khi hàng chờ rảnh.'}});completed=true;status.textContent='Hoàn tất: '+j.post.title+'\n'+(url||'(chưa có link)');
  }catch(e){
   try{const s=await rpc('runner-touch',auth);submitted=s.submitted;}catch{}

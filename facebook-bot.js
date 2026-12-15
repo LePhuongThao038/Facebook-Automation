@@ -861,25 +861,40 @@ export async function facebookBot(action,payload={}){
     let unique=[...new Map(candidates.map(x=>[x.url,x])).values()];const postLinks=unique.filter(x=>/\/posts\/|story_fbid=/.test(x.url));unique=postLinks.length?postLinks:unique.filter(x=>/\/(videos|reel)\//.test(x.url));if(unique.length===1)return {ok:true,...unique[0]};if(unique.length>1)throw Error('Có nhiều link phù hợp. Không tự chọn link chưa chắc chắn.');await sleep(200);
    }return {ok:false,error:'Đã bấm Đăng nhưng chưa tìm được permalink khớp tác giả và nội dung. Không tự đăng lại.',uncertain:true};
   }
+  // 3.8.8: hộp "Edit date" thật (kiểm tra 15/12/2026 trên bài thật): ô Date mở lịch (gõ chữ KHÔNG được nhận), ô Time là danh sách
+  // mốc 15 phút, nút Done. Kết quả xác nhận bằng phản hồi lưu của Facebook (backdated_time) mà runner bắt ở trang, vì ngày hiển thị
+  // trên bài cập nhật chậm vài phút.
   if(action==='backdate'){
    if(!payload.url||canonical(location.href)!==canonical(payload.url))throw Error('Chưa mở đúng bài để đổi ngày.');
-   const wanted=norm(payload.text),articles=all('[role="article"],article');let root=articles.find(e=>norm(e.innerText).includes(wanted));if(!root)root=document.querySelector('[role="main"]')||document.body;
-   if(!norm(root.innerText).includes(wanted))throw Error('Bài đang mở không khớp nội dung.');
-   const menu=buttons(root).filter(e=>/actions for this post|hành động.*bài viết|tùy chọn.*bài viết/i.test(label(e)));if(menu.length!==1)throw Error('Không tìm thấy menu của đúng bài để đổi ngày.');botClick(menu[0]);
-   const edit=await wait(()=>all('[role="menuitem"]').find(e=>/^(edit date|change date|chỉnh sửa ngày|thay đổi ngày)$/i.test(label(e))));botClick(edit);
-   const dialog=await wait(()=>all('[role="dialog"]').find(e=>/edit date|change date|chỉnh sửa ngày|thay đổi ngày/i.test(e.innerText)));const d=new Date(payload.requestedTime);const values={year:d.getFullYear(),month:d.getMonth()+1,day:d.getDate(),hour:d.getHours(),minute:d.getMinutes()};
-   const fields=all('input,select,[role="combobox"]',dialog);let changed=0;
-   for(const [part,patterns] of Object.entries({year:/year|năm/i,month:/month|tháng/i,day:/^day$|^ngày$/i,hour:/hour|giờ/i,minute:/minute|phút/i})){
-    const field=fields.find(e=>patterns.test(label(e)));if(!field)continue;const value=String(values[part]);
-    if(field.tagName==='SELECT'){const opt=[...field.options].find(o=>o.value===value||o.textContent.trim()===value||((part==='month')&&new RegExp('^'+value+'\\b').test(o.textContent)));if(!opt)throw Error('Không tìm thấy giá trị '+part);field.value=opt.value;field.dispatchEvent(new Event('change',{bubbles:true}));}
-    else if(field.tagName==='INPUT')inputValue(field,value);
-    else{botClick(field);const option=await wait(()=>all('[role="option"]').find(e=>norm(label(e))===norm(value)));botClick(option);}changed++;
-   }
-   if(changed<3)throw Error('Facebook không cung cấp đủ trường ngày/tháng/năm. Bài đã đăng, chưa đổi ngày.');
-   if((values.hour||values.minute)&&changed<5)throw Error('Facebook chỉ hỗ trợ ngày, không đủ trường giờ/phút theo kịch bản. Chưa lưu thay đổi.');
-   botClick(find([/^(save|lưu)$/i],dialog));await wait(()=>!visible(dialog));
-   // Confirmation needs a machine-readable timestamp matching the requested instant/day.
-   const times=[...all('time[datetime]',root).map(e=>new Date(e.dateTime)),...all('[data-utime]',root).map(e=>new Date(Number(e.getAttribute('data-utime'))*1000)),...all('a[aria-label],a[title]',root).map(e=>new Date(e.getAttribute('aria-label')||e.getAttribute('title')))];const match=times.some(t=>Math.abs(t.getTime()-d.getTime())<60000);if(!match)return {ok:false,error:'Đã lưu đổi ngày nhưng chưa xác minh timestamp chính xác. Kiểm tra bài theo link.',partial:true};return {ok:true,dateVerified:true};
+   const wanted=norm(payload.text),articles=all('[role="article"],article');let root=articles.find(e=>norm(e.innerText).includes(wanted));if(!root)root=document.querySelector('[role="dialog"]')||document.querySelector('[role="main"]')||document.body;
+   const menu=buttons(root).filter(e=>/actions for this post|hành động.*bài viết|tùy chọn.*bài viết/i.test(label(e)));if(!menu.length)throw Error('Không tìm thấy menu của bài để đổi ngày.');botClick(menu[0]);
+   const edit=await wait(()=>all('[role="menuitem"]').find(e=>/^(edit date|change date|chỉnh sửa ngày|thay đổi ngày)/i.test(norm(e.innerText||label(e)))));botClick(edit);
+   const isDialog=e=>/edit date|change date|chỉnh sửa ngày|thay đổi ngày/i.test(e.innerText||'');const dialog=await wait(()=>all('[role="dialog"]').find(isDialog));
+   const d=new Date(payload.requestedTime);if(!Number.isFinite(d.getTime())||d.getTime()>Date.now())throw Error('Ngày cần đổi không hợp lệ.');
+   const inputs=all('input',dialog);if(inputs.length<2)throw Error('Hộp Edit date không có đủ ô Date/Time.');
+   // Lịch: bấm ô Date, lùi/tiến tháng tới đúng tháng, bấm ô ngày.
+   const MONTHS=['january','february','march','april','may','june','july','august','september','october','november','december'];
+   const calendar=()=>all('[role="dialog"]').find(e=>e.querySelector('[role="gridcell"]'));
+   const header=()=>{const t=norm(calendar()?.innerText||'').toLowerCase();let m=t.match(new RegExp('('+MONTHS.join('|')+')\\s+(\\d{4})'));if(m)return Number(m[2])*12+MONTHS.indexOf(m[1]);m=t.match(/tháng\s*(\d{1,2})\D{0,8}(\d{4})/);return m?Number(m[2])*12+Number(m[1])-1:null;};
+   botClick(inputs[0]);await wait(()=>calendar()&&header()!==null);
+   const goal=d.getFullYear()*12+d.getMonth();
+   for(let i=0;i<400&&header()!==goal;i++){const now=header();const dir=now>goal?/previous|prev|trước/i:/next|sau|tiếp/i;const nav=buttons(calendar()).find(e=>dir.test(label(e)));if(!nav)throw Error('Không tìm thấy nút chuyển tháng trên lịch.');botClick(nav);await wait(()=>header()!==now,5000);}
+   if(header()!==goal)throw Error('Không chuyển lịch tới đúng tháng.');
+   const cells=all('[role="gridcell"]',calendar());const num=c=>{const leaves=[...c.querySelectorAll('*')].filter(e=>!e.children.length&&/^\d{1,2}$/.test(e.textContent.trim()));return Number((leaves.pop()||c).textContent.trim().match(/\d{1,2}$/)?.[0]);};
+   const nums=cells.map(num),start=nums.indexOf(1),cell=cells[start+d.getDate()-1];
+   if(start<0||!cell||num(cell)!==d.getDate()||cell.getAttribute('aria-disabled')==='true')throw Error('Không chọn được ngày '+d.getDate()+' trên lịch.');
+   botClick(cell.querySelector('[role="button"]')||cell);await sleep(600);
+   // Giờ: mốc gần nhất trong danh sách (Facebook chỉ có bước 15 phút).
+   const time=all('input',dialog)[1];botClick(time);const options=await wait(()=>{const o=all('[role="option"]').filter(e=>/^\d{1,2}:\d{2}$/.test(norm(e.innerText)));return o.length?o:null;});
+   const mins=d.getHours()*60+d.getMinutes();const pick=options.map(o=>{const [h,m]=norm(o.innerText).split(':').map(Number);return {o,diff:Math.abs(h*60+m-mins)};}).sort((x,y)=>x.diff-y.diff)[0];
+   pick.o.scrollIntoView({block:'center'});await sleep(300);botClick(pick.o);await sleep(600);
+   document.documentElement.removeAttribute('data-desk-backdate');
+   botClick(find([/^(done|xong|save|lưu)$/i],dialog));await wait(()=>!all('[role="dialog"]').some(isDialog),20000);
+   let saved=null;for(let i=0;i<30&&!saved;i++){try{saved=JSON.parse(document.documentElement.getAttribute('data-desk-backdate')||'null');}catch{}if(!saved)await sleep(500);}
+   const savedMs=Number(saved?.time)*1000;
+   if(!Number.isFinite(savedMs))return {ok:false,partial:true,error:'Đã bấm Done nhưng chưa thấy Facebook xác nhận ngày mới. Kiểm tra bài theo link.'};
+   if(Math.abs(savedMs-d.getTime())>15*60000)return {ok:false,partial:true,error:'Facebook lưu ngày '+new Date(savedMs).toISOString()+' khác ngày cần đổi.'};
+   return {ok:true,dateVerified:true,savedTime:new Date(savedMs).toISOString()};
   }
   throw Error('Thao tác bot không hợp lệ.');
  }catch(e){return fail(e);}

@@ -60,6 +60,8 @@ function researchLines(posts,mode,offset=0){
      if(post.sharedOriginalUrl)lines.push({t:'Link gốc được chia sẻ: '+post.sharedOriginalUrl,url:post.sharedOriginalUrl});
      if(post.sharedOriginalUnavailable)lines.push({t:'Trạng thái bài gốc: không khả dụng'});
     }
+    // 0.2.27: ngày giờ đăng gốc (giờ Việt Nam). FB Desk dùng dòng này để đổi ngày bài sau khi đăng lại.
+    if(post.postedAt){const t=new Date(new Date(post.postedAt).getTime()+7*3600000).toISOString();lines.push({t:'Ngày đăng gốc: '+t.slice(8,10)+'/'+t.slice(5,7)+'/'+t.slice(0,4)+' '+t.slice(11,16)+' (GMT+7)'});}
     if(post.location)lines.push({t:'Địa điểm: '+post.location});
     lines.push({t:'Trạng thái caption: '+(post.body?.trim()?'present':post.captionState==='no_caption'?'no_caption':'unreadable')},{t:'Kiểm tra caption: '+JSON.stringify({partial:Boolean(post.captionPartial),evidence:post.captionEvidence||'source-text'})});
     lines.push({t:'Nội dung bài:'},{t:post.body||''});
