@@ -107,8 +107,14 @@ async function syncVideo(post, token, folder) {
 // (Docs 23 Dota TV, bài 10). Nếu trang ảnh có nút "Xem bài viết" thì đọc bài gốc thay vì trang ảnh.
 function photoParentPost(){
   const box=document.querySelector('[role=complementary]')||document;
-  if(!/Ảnh này nằm trong một bài viết|This photo is in a post/i.test(box.innerText||''))return '';
-  const a=[...box.querySelectorAll('a[href]')].find(x=>/^(Xem bài viết|View post)$/i.test((x.innerText||'').trim()));
+  // 3.8.8: Facebook đổi chữ ("thuộc", "is from a post"...) nên regex cũ không khớp.
+  const label=/^(?:xem bài viết(?: gốc)?|view (?:original )?post|see (?:original )?post)$/i;
+  const links=[...box.querySelectorAll('a[href]')];
+  let a=links.find(x=>label.test((x.innerText||x.getAttribute('aria-label')||'').trim()));
+  if(!a&&/Ảnh này[^.\n]{0,40}bài viết|This photo (?:is|was)?\s*(?:in|from|part of)\b[^.\n]{0,20}post/i.test(box.innerText||'')){
+    const posts=links.filter(x=>!x.href.includes('comment_id=')&&/\/(?:posts|share\/p)\/|\/permalink\.php|\/story\.php/.test(x.href));
+    if(new Set(posts.map(x=>x.pathname+x.search.replace(/[?&]__[^&]*/g,''))).size===1)a=posts[0];
+  }
   if(!a)return '';
   try{const u=new URL(a.href);if(!/(^|\.)facebook\.com$/.test(u.hostname))return '';for(const k of [...u.searchParams.keys()])if(!['story_fbid','id','fbid'].includes(k))u.searchParams.delete(k);u.hash='';
     return /\/(?:posts|share\/p)\/|^\/permalink\.php$|^\/story\.php$/.test(u.pathname)?u.href:'';}catch{return ''}

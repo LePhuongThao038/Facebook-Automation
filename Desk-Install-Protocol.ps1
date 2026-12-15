@@ -5,7 +5,7 @@ if ($uri -notmatch '^fbdesk-install://install/([a-p]{32})/?$') {
 }
 $extensionId = $Matches[1]
 $root = $PSScriptRoot
-& (Join-Path $root 'Install-Start-Video.ps1') -ExtensionIds $extensionId
+& (Join-Path $root 'Install-Start-Video.ps1') -ExtensionIds $extensionId -FromProtocol
 $launcher = Join-Path $root 'Start-Media-Background.ps1'
 if (!(Test-Path -LiteralPath $launcher)) { throw 'Missing Media Bridge launcher.' }
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

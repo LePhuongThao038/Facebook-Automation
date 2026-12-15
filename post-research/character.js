@@ -78,7 +78,9 @@ function readCharacter(about){
      avatarPage = anchor && /^\/photo(?:\.php|\/?)$/.test(anchor.pathname) ? anchor.href : '';
    }
  let feat=heads.find(e=>/^(Tin nổi bật|Đáng chú ý|Featured|Highlights)$/i.test(txt(e)));let nodes=[...all('a[href*="profile_highlight"],a[href*="/stories/highlights/"]')];if(!nodes.length&&feat&&section(feat))nodes.push(section(feat));let urls=[...new Set(nodes.flatMap(n=>all('img,svg image',n).map(src)).filter(u=>/^https:\/\//.test(u||'')))];if(urls.length)media['Tin nổi bật']=urls}
- return {out,media,avatarPage,coverPage};
+ // 3.8.8: link từng mục Tin nổi bật, để tải video/ảnh của mục và ghi JSON vào tab Docs riêng.
+ const highlights=[...new Map(all('a[href*="profile_highlight"],a[href*="/stories/highlights/"]').map(a=>{try{const u=new URL(a.href);return /^\/stories\/(?:highlights\/)?\d+/.test(u.pathname)?[u.pathname,{url:u.origin+u.pathname+'?source=profile_highlight',title:txt(a).split('\n')[0].slice(0,80)}]:null}catch{return null}}).filter(Boolean)).values()];
+ return {out,media,avatarPage,coverPage,highlights};
 }
 // 0.2.25: trang cá nhân (nhất là chế độ chuyên nghiệp) chỉ cho xem biệt danh và hạng mục trong hộp
 // "Giới thiệu về …", mở bằng cách bấm vào tên ở đầu trang. Chỉ mở, đọc rồi đóng; không thao tác gì khác.

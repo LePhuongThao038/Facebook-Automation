@@ -70,46 +70,61 @@ async function bridgeHealth(){
  return data;
 }
 let bridgeStarting=false;
-let bridgeInstallStarted=false;
-function launchBridgeInstaller(){
- if(bridgeInstallStarted)return;
- bridgeInstallStarted=true;
+const bridgeRepair=document.getElementById('run-bridge-repair');
+async function waitForBridge(timeout,message){
+ const start=Date.now();
+ do{
+  try{
+   const data=await bridgeHealth();
+   bridgeSay('Media Bridge sẵn sàng · MP4 tối đa '+data.maxMB+' MB.');
+   return true;
+  }catch{}
+  bridgeSay(message);
+  await new Promise(resolve=>setTimeout(resolve,1000));
+ }while(Date.now()-start<timeout);
+ return false;
+}
+async function startBridgeWithRun(){
+ if(bridgeStarting)return;
+ bridgeStarting=true;
+ bridgeRepair.disabled=true;
  try{
-  const url='fbdesk-install://install/'+encodeURIComponent(chrome.runtime.id);
+  try{
+   const data=await bridgeHealth();
+   bridgeSay('Media Bridge sẵn sàng · MP4 tối đa '+data.maxMB+' MB.');
+   return;
+  }catch{}
+  bridgeSay('Đang mở Media Bridge chạy ngầm…');
+  const response=await chrome.runtime.sendMessage({type:'media-start-video'});
+  if(!response?.ok)throw Error(response?.error||'Extension chưa phản hồi.');
+  if(!await waitForBridge(180000,'Đang chờ Media Bridge khởi động…'))throw Error('Chưa kết nối sau 3 phút.');
+ }catch(error){
+  bridgeSay('Media Bridge chưa chạy: '+error.message+' Bấm Sửa Media Bridge để kết nối lại.');
+ }finally{
+  bridgeRepair.disabled=false;
+  bridgeStarting=false;
+ }
+}
+bridgeRepair.onclick=async()=>{
+ if(bridgeStarting)return;
+ bridgeStarting=true;
+ bridgeRepair.disabled=true;
+ try{
   const link=document.createElement('a');
-  link.href=url;
+  link.href='fbdesk-install://install/'+encodeURIComponent(chrome.runtime.id);
   link.rel='noopener';
-  link.style.display='none';
   document.body.append(link);
   link.click();
   link.remove();
-  bridgeSay('Media Bridge: đang đăng ký ID và khởi động bộ nối…');
- }catch(error){bridgeSay('Media Bridge chưa chạy: '+error.message);}
-}
-async function startBridgeWithRun(){
- if(bridgeStarting)return;bridgeStarting=true;
- try{
-  try{const data=await bridgeHealth();bridgeSay('Media Bridge đã chạy · MP4 tối đa '+data.maxMB+' MB.');return;}catch{}
-  bridgeSay('Đang mở Media Bridge chạy ngầm…');
-  const response=await chrome.runtime.sendMessage({type:'media-start-video'});
-  if(!response?.ok){
-   if(/không mở được|native messaging|chưa được ghép|bộ nối/i.test(String(response?.error||'')))launchBridgeInstaller();
-   throw Error(response?.error||'Extension chưa phản hồi.');
-  }
-  const start=Date.now();let lastError='';
-  while(Date.now()-start<180000){
-   try{const data=await bridgeHealth();bridgeSay('Media Bridge sẵn sàng · MP4 tối đa '+data.maxMB+' MB.');return;}catch(error){lastError=error.message;}
-   bridgeSay('Đang mở Media Bridge · '+Math.floor((Date.now()-start)/1000)+' giây.');
-   await new Promise(resolve=>setTimeout(resolve,1000));
-  }
-  throw Error('Chưa kết nối sau 3 phút. '+lastError);
+  const connected=await waitForBridge(180000,'Đang chờ Media Bridge. Lần đầu có thể cần cài thư viện video. Nếu Chrome hỏi, cho phép mở bộ sửa.');
+  if(!connected)bridgeSay('Chưa kết nối sau 3 phút. Nếu chưa cài trên Windows, chạy Install-FB-Desk.cmd. Nếu đã cài, xem nhật ký start-video.log trong %LOCALAPPDATA%/FacebookDeskMedia.');
  }catch(error){
-  const detail=error.message||String(error);
-  if(/không mở được|native messaging|bộ nối windows|bộ nối|đăng ký/i.test(detail))launchBridgeInstaller();
-  bridgeSay('Media Bridge chưa chạy: '+detail+' Bài ảnh/chữ vẫn đăng; bài video chờ bridge.');
+  bridgeSay('Không mở được bộ sửa: '+error.message+' Chạy Install-FB-Desk.cmd trong thư mục FB Desk.');
+ }finally{
+  bridgeRepair.disabled=false;
+  bridgeStarting=false;
  }
- finally{bridgeStarting=false;}
-}
+};
 runButton.onclick=async()=>{
  runButton.disabled=true;
  const turningOn=!runEnabled;

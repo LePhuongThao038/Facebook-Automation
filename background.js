@@ -60,7 +60,9 @@ async function saveAPIKey(value,settings,remember){
  if(remember)await chrome.storage.local.set({apiKey:value,apiKeyBinding});else await chrome.storage.local.remove(['apiKey','apiKeyBinding']);
 }
 async function openDesk(){const url=chrome.runtime.getURL('dashboard.html');const tabs=await chrome.tabs.query({url});if(tabs.length){await chrome.tabs.update(tabs[0].id,{active:true});await chrome.windows.update(tabs[0].windowId,{focused:true});}else await chrome.tabs.create({url});}
-chrome.action.onClicked.addListener(openDesk);chrome.notifications.onClicked.addListener(()=>openDesk());
+// 3.8.7: dùng cùng dashboard.html để giữ nguyên nguồn gửi lệnh và dữ liệu.
+chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}).catch(console.error);
+chrome.notifications.onClicked.addListener(()=>openDesk());
 async function remind(){await lock(async()=>{const d=await db();let changed=false;for(const p of d.posts){if(p.state==='scheduled'&&p.schedule&&Date.parse(p.schedule)<=Date.now()&&!p.reminded){try{await chrome.notifications.create('desk-'+p.id,{type:'basic',iconUrl:'icon.png',title:'Đến lịch chuẩn bị đăng',message:p.title.slice(0,150)});p.reminded=true;event(d,p,'due','Đã nhắc đến lịch. Chưa đăng lên Facebook.');changed=true;}catch{}}}if(changed)await write(d);});}
 // Apply locally verified permalinks on upgrade through the same serialized storage writer.
 async function restoreVerifiedLinks(){

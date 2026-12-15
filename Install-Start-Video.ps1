@@ -1,4 +1,4 @@
-param([string]$ExtensionIds)
+param([string]$ExtensionIds, [switch]$FromProtocol, [switch]$Setup)
 $ErrorActionPreference = 'Stop'
 function RegisterDeskInstallProtocol {
     $protocolKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\fbdesk-install')
@@ -13,9 +13,8 @@ function RegisterDeskInstallProtocol {
         } finally { $commandKey.Dispose() }
     } finally { $protocolKey.Dispose() }
 }
-RegisterDeskInstallProtocol
-if (!$ExtensionIds) {
-    $idsFound = foreach ($profile in Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data') -Directory -ErrorAction SilentlyContinue) {
+function Find-DeskExtensionIds {
+    foreach ($profile in Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data') -Directory -ErrorAction SilentlyContinue) {
         foreach ($file in 'Secure Preferences','Preferences') {
             $prefs = Join-Path $profile.FullName $file
             if (!(Test-Path -LiteralPath $prefs)) { continue }
@@ -26,7 +25,21 @@ if (!$ExtensionIds) {
             }
         }
     }
-    $ExtensionIds = (@($idsFound | Sort-Object -Unique) -join ',')
+}
+if (!$ExtensionIds -or $FromProtocol) {
+    $idsFound = @(Find-DeskExtensionIds)
+    if ($Setup -and !$idsFound.Count) {
+        Write-Host 'In Chrome, turn on Developer mode and click Load unpacked.'
+        Write-Host "Select this folder: $PSScriptRoot"
+        Start-Process 'chrome.exe' 'chrome://extensions'
+        [void](Read-Host 'Press Enter here after FB Desk appears in Chrome')
+        $idsFound = @(Find-DeskExtensionIds)
+    }
+    if ($FromProtocol) {
+        if ($ExtensionIds -cnotin @($idsFound)) { throw 'Extension ID is not loaded from this FB Desk folder.' }
+    } else {
+        $ExtensionIds = (@($idsFound | Sort-Object -Unique) -join ',')
+    }
     if (!$ExtensionIds) { $ExtensionIds = Read-Host 'Paste Extension ID from FB Desk settings' }
 }
 $ids = @($ExtensionIds.Split(',') | ForEach-Object { $_.Trim() } | Select-Object -Unique)
@@ -64,5 +77,6 @@ $bridgeIds = @($ids)
 if (Test-Path -LiteralPath $configPath) { $bridgeIds += @((Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).extensionIds) }
 $bridgeIds = @($bridgeIds | Where-Object { $_ -match '^[a-p]{32}$' } | Select-Object -Unique)
 [IO.File]::WriteAllText($configPath, (@{extensionIds = $bridgeIds} | ConvertTo-Json), $utf8)
-Write-Host 'Installed. Reload FB Desk in chrome://extensions, then open Settings > Start Video.' -ForegroundColor Green
+RegisterDeskInstallProtocol
+Write-Host 'Installed. Open FB Desk and click Sua Media Bridge to verify the connection.' -ForegroundColor Green
 Write-Host ('Registered IDs: ' + ($ids -join ', '))

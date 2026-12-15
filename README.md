@@ -5,9 +5,8 @@
 > powershell -ExecutionPolicy Bypass -File Update-InPlace.ps1 -Target "<thư mục Chrome đang nạp>" -Preview
 > powershell -ExecutionPolicy Bypass -File Update-InPlace.ps1 -Target "<thư mục Chrome đang nạp>"
 > ```
-> Đường dẫn đang nạp xem ở `chrome://extensions` → Chi tiết → "Đã tải từ". Nếu đã lỡ cài ra ID mới, chạy `Install-Start-Video.cmd` với ID mới (script giờ ghép ID vào cả `media-native-host.json` và `media-bridge-config.json`).
+> Đường dẫn đang nạp xem ở `chrome://extensions` → Chi tiết → "Đã tải từ". Nếu Chrome đã tạo ID mới, chạy bộ cài chính để ghép ID đó với Media Bridge.
 
-> **Bản vá Media Bridge tự đăng ký:** sau khi chạy `Install-Start-Video.cmd` một lần để đăng ký protocol `fbdesk-install`, nút "Bật lại tự động hóa" có thể tự mở trình cài cục bộ khi extension ID chưa ghép native host, đăng ký lại ID đang chạy và khởi động Media Bridge. Chrome có thể hỏi xác nhận mở ứng dụng ngoài lần đầu.
 
 
 Extension Chrome (Manifest V3) dùng để quản lý nội dung từ Google Docs, xếp lịch và tự đăng bài lên trang cá nhân Facebook. Đi kèm có Media Bridge (Python + yt-dlp) để dựng MP4.
@@ -16,10 +15,9 @@ Phiên bản hiện tại: **3.8.7**. **Agent/đồng nghiệp: đọc [AGENTS.m
 
 ## Cài đặt
 
-1. Mở `chrome://extensions`, bật **Developer mode**.
-2. Bấm **Load unpacked** và chọn thư mục này.
-3. Nếu dùng video: chạy `Install-Start-Video.cmd` một lần, cài `python -m pip install -U yt-dlp`, có `ffmpeg` trong PATH.
-
+1. Chạy **`Install-FB-Desk.cmd`** trong thư mục FB Desk. Nếu Chrome chưa nạp extension, bộ cài mở trang Tiện ích. Bật **Developer mode**, chọn **Load unpacked** và trỏ tới thư mục bộ cài, rồi quay lại cửa sổ cài đặt và nhấn Enter.
+2. Bộ cài tự tìm ID trong các profile Chrome mặc định, đăng ký Media Bridge và bộ sửa cho người dùng Windows hiện tại. Nếu dùng thư mục dữ liệu Chrome tùy chỉnh, nhập ID extension khi được hỏi trong cùng lượt cài.
+3. Trong FB Desk, bấm **Sửa Media Bridge** để kiểm tra kết nối hoặc mở lại bộ nối khi cần. Nếu Chrome hỏi, cho phép mở bộ sửa. Dùng video trên máy mới cần có Python 3. Bộ nối tự chuẩn bị các thư viện video khi khởi động lần đầu.
 ## Không có trong repo
 
 Repo chỉ chứa mã nguồn. Các tệp dữ liệu và cấu hình riêng của máy đã được loại ra, xem `.gitignore`:

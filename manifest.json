@@ -3,12 +3,13 @@
   "name": "Facebook Desk K-Global",
   "version": "3.8.7",
   "description": "Quản lý nội dung, lịch đăng và bản nháp duyệt thủ công. Kết nối Gemini, Claude và API tương thích OpenAI.",
-  "minimum_chrome_version": "110",
+  "minimum_chrome_version": "116",
   "permissions": [
     "storage",
     "alarms",
     "notifications",
     "scripting",
+    "sidePanel",
     "clipboardWrite",
     "webNavigation",
     "unlimitedStorage",
@@ -34,6 +35,9 @@
   },
   "action": {
     "default_title": "Mở Facebook Desk K-Global"
+  },
+  "side_panel": {
+    "default_path": "dashboard.html"
   },
   "icons": {
     "128": "icon.png"

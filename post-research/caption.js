@@ -36,7 +36,12 @@ globalThis.researchCaption = (()=>{
   // The first non-control text block precedes reactions/comments, including short captions/emoji.
   return values[0]||{text:'',partial:false,method:'missing'};
  }
+ // 3.8.8: chữ giao diện của trang ảnh ("Ảnh này nằm trong/thuộc một bài viết", "This photo is from a post") KHÔNG phải caption.
+ const uiNotice=/^(?:ảnh này|this photo)\s(?:is\s|was\s)?(?:from|in|part of|nằm trong|thuộc|có trong)\s(?:một|a|the)\s(?:bài viết|post)[.!]?$/i;
+ const isNotice=s=>uiNotice.test(normalize(s));
  function choose(detail,preview){
+  if(typeof detail==='string'?isNotice(detail):isNotice(detail?.text))detail=null;
+  if(typeof preview==='string'?isNotice(preview):isNotice(preview?.text))preview=null;
   const a=typeof detail==='string'?{text:clean(detail),partial:false}:detail||{text:''};
   const b=typeof preview==='string'?{text:clean(preview),partial:false}:preview||{text:''};
   if(!a.text)return {...b,fallback:Boolean(b.text)};if(!b.text)return {...a,fallback:false};
@@ -45,5 +50,5 @@ globalThis.researchCaption = (()=>{
   if(y.startsWith(x)&&y.length>x.length)return {...b,fallback:true};
   return {...a,fallback:false}; // Never concatenate two differing candidates or AI-generated titles.
  }
- return {text,read,choose,normalize,clean,isComment:comment,expanderOnly};
+ return {text,read,choose,isNotice,normalize,clean,isComment:comment,expanderOnly};
 })();

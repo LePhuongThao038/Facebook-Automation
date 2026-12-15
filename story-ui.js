@@ -1,5 +1,7 @@
 // 3.8.7-story: giao diện vùng ĐĂNG STORY (tab 04). Tách khỏi danh sách bài viết; dữ liệu ở d.stories.
 import {putStoryFile,deleteStoryFile} from './story-files.js';
+import {storyFromLink} from './story-model.js';
+import {mediaOrigins} from './media.js';
 const $=id=>document.getElementById(id);
 const rpc=async(type,values={})=>{const r=await chrome.runtime.sendMessage({type,...values});if(!r?.ok)throw Error(r?.error||'Không phản hồi.');return r.data;};
 const say=(id,text)=>{const el=$(id);if(el)el.textContent=text;};
@@ -43,7 +45,9 @@ $('st-files').onchange=async e=>{
  catch(error){for(const id of ids)await deleteStoryFile(id).catch(()=>{});say('st-feedback',error.message);}
  refresh().catch(()=>{});
 };
-$('st-add-links').onclick=()=>{const links=$('st-links').value.split(/\s+/).map(x=>x.trim()).filter(Boolean);if(!links.length)return say('st-feedback','Dán ít nhất một link.');rpc('story-add',{items:links.map(link=>({link}))}).then(a=>{$('st-links').value='';say('st-feedback','Đã thêm '+a.length+' tin từ link.');return refresh();}).catch(e=>say('st-feedback',e.message));};
+// 3.8.8: mỗi dòng một link hoặc một dòng JSON Tin nổi bật (JSON có thể chứa dấu cách nên tách theo dòng). Xin quyền đọc
+// nguồn tệp (Drive) ngay trong lượt bấm, vì nền chỉ tải được media từ nguồn đã cấp quyền.
+$('st-add-links').onclick=()=>{const links=$('st-links').value.split(/\r?\n/).flatMap(x=>x.trim().startsWith('{')?[x.trim()]:x.split(/\s+/)).map(x=>x.trim()).filter(Boolean);if(!links.length)return say('st-feedback','Dán ít nhất một link.');let origins=[];try{origins=mediaOrigins(links.map(l=>storyFromLink(l)).filter(s=>s.kind!=='video'||!s.media[0].manifest));}catch(e){return say('st-feedback',e.message);}(origins.length?chrome.permissions.request({origins}):Promise.resolve(true)).then(ok=>{if(!ok)throw Error('Cần quyền đọc tệp của tin (Google Drive) để đăng.');return rpc('story-add',{items:links.map(link=>({link}))});}).then(a=>{$('st-links').value='';say('st-feedback','Đã thêm '+a.length+' tin từ link.');return refresh();}).catch(e=>say('st-feedback',e.message));};
 $('st-add-text').onclick=()=>{const text=$('st-text').value.trim();if(!text)return say('st-feedback','Nhập nội dung tin chữ.');rpc('story-add',{items:[{kind:'text',text}]}).then(()=>{$('st-text').value='';say('st-feedback','Đã thêm tin chữ.');return refresh();}).catch(e=>say('st-feedback',e.message));};
 $('st-all').onclick=()=>{for(const s of view.stories)if(!posted(s.id)&&!pending(s.id))picked.add(s.id);render();};
 $('st-none').onclick=()=>{picked.clear();render();};

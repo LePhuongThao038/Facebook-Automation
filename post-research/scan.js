@@ -26,7 +26,12 @@ for (const marker of all(msg+', [aria-label*="Hành động đối với bài vi
     card = card.parentElement;
   }
 }
-for (const card of stories) {
+const matchesPost=h=>/\/posts\/|permalink\.php\?/.test(h);
+const deferred=[],pass2=new Set();
+for(let pass=0;pass<2;pass++){
+const list=pass?deferred.splice(0):[...stories];
+if(pass){if(!list.length)break;for(const c of list)pass2.add(c);await pause(700);}
+for (const card of list) {
   const heading=card.querySelector('h2,h3,h4,[role=heading]');
   const links=all('a[href]',card);
   const stamp=links.find(a=>a.hasAttribute('aria-describedby') && !a.closest('[role=article][aria-label*="luận"]') && (a.hash.startsWith('#?')||isPost(a.href)));
@@ -39,8 +44,10 @@ for (const card of stories) {
     time.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
     time.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));
   }
-  const linksNow=links.map(a=>url(a.href));
-  const matchesPost=h=>/\/posts\/|permalink\.php\?/.test(h);
+  // 3.8.8: ở Page/fanpage, link thời gian là "#?" tới khi rê chuột; Facebook điền link /posts/ SAU một nhịp. Bản cũ đọc
+  // ngay nên lấy link ảnh đầu (/photo/?fbid=): chỉ ra 1 ảnh, caption "This photo is from a post". Nay hoãn, chờ rồi đọc lại.
+  if(!pass2.has(card)&&time&&!all('a[href]',card).map(a=>url(a.href)).some(matchesPost)){deferred.push(card);continue;}
+  const linksNow=all('a[href]',card).map(a=>url(a.href));
   const direct=linksNow.find(matchesPost);
   const h=direct||linksNow.find(isPost);
   if (!h || skip.has(h)) continue;
@@ -53,6 +60,7 @@ for (const card of stories) {
   if(alias && alias!==h && (map.has(alias)||skip.has(alias))) continue;
   if(media) globalThis.__researchAliases.set(media,h);
   map.set(h,preview);
+}
 }
 let feed=root().querySelector('[role=feed]')||root();let end=all('[role=status],p,span',feed).some(e=>vis(e)&&!e.closest('[role=article]')&&!e.children.length&&/^(?:no more posts(?: to show)?|you.ve reached the end|không còn bài viết(?: nào)?|đã hiển thị hết bài viết)[.!]?$/i.test(txt(e)));let meta=all('h1,h2,h3,[role=heading],span',root()).find(e=>!e.children.length&&!e.closest('[role=article],[role=feed]')&&/^\d+(?:[., ]\d{3})* (?:bài viết|posts)$/i.test(txt(e)));if(meta)total=Number(txt(meta).replace(/\D/g,''));const count=Math.min(30,map.size);
 if(scanId && count>sent && globalThis.chrome?.runtime?.sendMessage){
@@ -124,7 +132,7 @@ const photoCaption=async()=>{const side=all('[role=complementary]').find(vis);if
 for(const b of all(buttons,side).filter(e=>vis(e)&&!globalThis.researchCaption.isComment(e)&&/^(xem thêm|see more)$/i.test(txt(e))).slice(0,2)){b.click();await pause(500)}
 const blocks=all('div[dir="auto"],span[dir="auto"]',side).filter(e=>vis(e)&&!globalThis.researchCaption.isComment(e)&&!e.closest('a,time,button,[role=button],h1,h2,h3,h4,[role=heading]')&&!e.querySelector('h1,h2,h3,h4,[role=heading]')&&globalThis.researchCaption.expanderOnly(e));
 const outer=blocks.filter(e=>!blocks.some(o=>o!==e&&o.contains(e)));
-const el=outer.find(e=>{const t=txt(e);return t&&!/\u034f/.test(t)&&!/xem bài viết|^\d+\s*\/\s*\d+$|^\d{1,2} tháng \d/i.test(t)});
+const el=outer.find(e=>{const t=txt(e);return t&&!/\u034f/.test(t)&&!/xem bài viết|view post|see post|^\d+\s*\/\s*\d+$|^\d{1,2} tháng \d/i.test(t)&&!globalThis.researchCaption.isNotice(t)});
 return el?{text:globalThis.researchCaption.text(el),partial:/\bsee more\s*$|xem thêm\s*$/i.test(el.innerText||''),method:'photo-panel'}:null};
 r=root();let capturedCaption=globalThis.researchCaption.choose(globalThis.researchCaption.read(r),initialCaption);if(photo){const pc=await photoCaption();if(pc?.text)capturedCaption={...pc,fallback:false};}let body=capturedCaption.text;let head=r.querySelector('h2,h3,h4,[role=heading]');let author=(r.ariaLabel||'').replace(/^(bài viết của |post by |post from )/i,'');if(!author||author===r.ariaLabel)author=txt(head?.querySelector('a'))||txt(head);
 let locationText=txt(head).match(/(?:đang ở|is at|đang tại)\s+(.+?)(?:[.\n]|$)/i)?.[1]||'';

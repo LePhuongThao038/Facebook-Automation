@@ -197,7 +197,9 @@ try {
 let t=await token(),dest=await destination(t);for(const b of posts) cardStage(b.url,'saving');
 status('Đang tạo Google Docs…');let f=dest.doc?await appendExisting(t,dest):await upload(t,{parents:[dest.folder],name:'Sổ nghiên cứu – '+posts[0].title,mimeType:'application/vnd.google-apps.document'},buildDoc(posts,character));$('doc').href='https://docs.google.com/document/d/'+f.id+'/edit'+(dest.tab?'?tab='+encodeURIComponent(dest.tab):'');$('doc').hidden=false;$('drive').hidden=true;
 for(const b of posts) cardStage(b.url,b.warnings.length?'partial':'done',b.warnings.join(' '));
-status((dest.doc?'Đã ghi vào tài liệu đã chọn: ':'Đã tạo Google Docs: ')+posts.length+' bài.')
+// 3.8.8: Tin nổi bật → tệp trên Drive + tab Docs "Tin nổi bật" (JSON để FB Desk đăng Story). Lỗi ở đây không làm hỏng tài liệu đã ghi.
+let storyNote='';if(character?.highlights?.length)try{const entries=await collectHighlights(t,dest.folder);if(entries.length){const w=await writeHighlightTab(t,f.id,dest.folder,entries);storyNote=' · '+entries.length+' tin nổi bật'+(w.tabId?' (tab "'+HIGHLIGHT_TAB+'")':' (tài liệu riêng)');}else note('Chưa lấy được tin nào trong Tin nổi bật.');}catch(error){note('Tin nổi bật: '+error.message)}
+status((dest.doc?'Đã ghi vào tài liệu đã chọn: ':'Đã tạo Google Docs: ')+posts.length+' bài'+storyNote+'.')
 } catch(error) {
   for(const b of posts) cardStage(b.url,'saveError',error.message);
   throw error;

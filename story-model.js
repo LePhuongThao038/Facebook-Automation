@@ -6,7 +6,20 @@ export const STORY_IMAGE_MB=25, STORY_VIDEO_MB=200, STORY_TEXT_MAX=2000;
 const IMAGE=/^image\/(?:jpeg|png|webp|gif|heic|heif)$/i, VIDEO=/^video\/(?:mp4|quicktime|webm|x-m4v)$/i;
 export function storyMediaType(type){return IMAGE.test(type||'')?'image':VIDEO.test(type||'')?'video':'';}
 // Link Facebook của video/Reel -> Media JSON (Media Bridge dựng MP4); link HTTPS tới ảnh -> ảnh.
+// 3.8.8: dòng JSON "desk.story/1" do Post Research ghi ở tab Docs "Tin nổi bật". Tệp đã nằm trên Drive (link công khai),
+// FB Desk tải tệp đó như media thường (media.js đổi link Drive sang link tải trực tiếp).
+export function storyFromJson(value){
+ let j;try{j=JSON.parse(String(value||'').trim());}catch{throw Error('Dòng JSON Tin nổi bật không hợp lệ.');}
+ if(j?.schema!=='desk.story/1')throw Error('JSON không phải desk.story/1 (Tin nổi bật của Post Research).');
+ if(!['image','video'].includes(j.kind))throw Error('JSON Tin nổi bật: loại tin phải là image hoặc video.');
+ let u;try{u=new URL(String(j.url||''));}catch{throw Error('JSON Tin nổi bật thiếu link tệp.');}
+ const drive=u.hostname==='drive.google.com'&&/^\/file\/d\/[-\w]+/.test(u.pathname);
+ if(u.protocol!=='https:'||!drive)throw Error('JSON Tin nổi bật phải trỏ tới tệp Google Drive (drive.google.com/file/d/…).');
+ const name=['Tin nổi bật',String(j.highlight||'').trim(),String(j.card||'').trim()].filter(Boolean).join(' · ').slice(0,120);
+ return {kind:j.kind,media:[{type:j.kind,url:u.href,name}],name,source:String(j.source||'')};
+}
 export function storyFromLink(value){
+ if(String(value||'').trim().startsWith('{'))return storyFromJson(value);
  let u;try{u=new URL(String(value||'').trim());}catch{throw Error('Link không hợp lệ.');}
  if(u.protocol!=='https:')throw Error('Chỉ nhận link https.');
  if(/(^|\.)facebook\.com$/.test(u.hostname)){

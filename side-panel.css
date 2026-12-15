@@ -1,0 +1,18 @@
+/* 3.8.7: bố cục hẹp cho dashboard trong thanh bên Chrome. */
+@media (max-width: 660px) {
+  header { gap: 10px; padding: 12px; }
+  header > *, .brand > div, main > * { min-width: 0; max-width: 100%; }
+  header .brand, header .row, .desk-head-status, .desk-account, .page-heading,
+  .panel-head, .row.actions { flex-wrap: wrap; }
+  header .brand { gap: 8px; }
+  nav[role="tablist"] { gap: 5px 10px; padding: 6px 12px; height: auto; flex-wrap: wrap; }
+  nav[role="tablist"] button { flex: 0 0 auto; padding: 6px 4px; }
+  main { padding: 12px; }
+  .panel { padding: 12px; min-width: 0; }
+  .top-grid, .detail-grid, .mode-grid, .two, .persona-grid { grid-template-columns: minmax(0,1fr); }
+  .posts { max-height: none; }
+  .table-wrap { max-width: 100%; overflow: auto; }
+  .page-heading h1 { font-size: clamp(20px,6vw,31px); }
+  .panel label, .panel td, .post-card { overflow-wrap: anywhere; }
+  dialog { max-width: calc(100vw - 20px); }
+}
