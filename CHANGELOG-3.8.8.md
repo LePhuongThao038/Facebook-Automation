@@ -41,3 +41,9 @@ Trước đây Post Research chỉ lưu ảnh bìa của "Tin nổi bật", khô
 - Tải lên Drive và tạo tab "Tin nổi bật" bằng Docs API (`addDocumentTab`). Nếu không tạo được tab, JSON chuyển sang tài liệu riêng.
 - Mục có nhiều tin và tin dạng ảnh: trang dùng để soi chỉ có 1 tin video.
 - FB Desk đăng một Story từ tệp Drive. Codec của video Tin nổi bật chưa xác nhận là H.264. Nếu Facebook từ chối, cần cho video qua Media Bridge để chuyển mã.
+
+## Đăng Story từ link Docs · bỏ đồng hồ hẹn giờ
+
+- ĐĂNG STORY có thêm ô link Google Docs và nút **↓ Lấy tin từ Docs**. Nút này đọc Docs bằng phiên Google của Chrome Profile, lấy mọi dòng `desk.story/1` rồi thêm thành tin. Docs có nhiều tab thì dùng link có `tab=…`.
+- Bỏ đồng hồ xoay ở phần Sắp lịch, thay bằng ô nhập: Giờ bắt đầu (để trống hoặc giờ đã qua = đăng ngay), Mỗi bài cách (phút), Lệch ngẫu nhiên (giây). v2.js không phải sửa.
+- `tests/dial-387.mjs` viết cho đồng hồ cũ nên không còn đúng.
