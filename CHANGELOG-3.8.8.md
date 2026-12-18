@@ -93,3 +93,7 @@ Trước đây Post Research chỉ lưu ảnh bìa của "Tin nổi bật", khô
 
 - Post Research: tích Bài viết và/hoặc Story cạnh "Quét link". "Đưa vào bản nháp FB Desk" đưa cả bài lẫn story (vào tab Story).
 - FB Desk › Xếp lịch đăng: tích Bài viết (khoảng cách theo đồng hồ) và/hoặc Story (số phút riêng).
+
+## Post Research 0.2.31
+
+- "Đưa vào bản nháp FB Desk": bật watermark shop thì gửi ảnh đã xử lý (bản lớn, JPEG 95%) thay cho link ảnh Facebook.

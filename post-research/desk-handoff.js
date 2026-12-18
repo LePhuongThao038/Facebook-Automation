@@ -9,11 +9,15 @@ if(window.parent!==window){
   if(useStories){try{status('Đang lấy story (24 giờ + Tin nổi bật)…');stories=(window.storyEntries||await grabStories()).map(e=>JSON.stringify(e));}catch(e){status('Chưa lấy được story: '+e.message+(usePosts&&posts.length?' Vẫn đưa bài viết.':''));if(!usePosts||!posts.length)return;}}
   const list=usePosts?posts:[];
   if(!list.length&&!stories.length)return status('Chưa có bài hay story nào để đưa sang. Bấm Quét link trước.');
+  // 0.2.31: bật watermark shop thì gửi ảnh đã xử lý (nhúng JPEG) thay cho link ảnh Facebook.
+  const wmOn=typeof wmSettings==='function'&&wmActive(await wmSettings());
+  const b64=u8=>{let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s);};
+  const picsOf=post=>wmOn&&post.pics?.length?post.pics.map(p=>({src:'data:image/jpeg;base64,'+b64(p.data)})):(post.images||[]).map(src=>({src}));
   const articles=list.map(post=>({
    url:post.url,
    blocks:researchLines([{
     ...post,
-    pics:(post.images||[]).map(src=>({src}))
+    pics:picsOf(post)
    }],document.getElementById('commentMode').value).filter(line=>!line.commentImage&&!line.t.startsWith('Kiểm tra media:')).map(line=>({
     depth:line.depth||0,
     runs:[line.im?{image:line.im.src}:{text:line.t}]
