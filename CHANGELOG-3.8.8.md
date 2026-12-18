@@ -75,3 +75,21 @@ Trước đây Post Research chỉ lưu ảnh bìa của "Tin nổi bật", khô
 - Bộ nối Windows (`DeskNativeHost.cs`) có thêm thao tác `autosave-set`. Thư mục được ghi vào `%LOCALAPPDATA%\FacebookDesk\autosave-folder.txt`. Bản exe cũ đã sao lưu cạnh bản mới (đuôi `.bak-…`).
 
 **Chưa kiểm tra:** chạy trọn một hàng chờ thật (đăng → đổi ngày → bài kế), Facebook giao diện tiếng Việt (tên tháng và nút), bài Reel/video, lùi về năm trước.
+
+## Post Research 0.2.28: ảnh nét như bản gốc · watermark shop
+
+- Ảnh bài viết lấy từ trang ảnh riêng (/photo/?fbid=…), không lấy ảnh thu nhỏ trong bài. Bài thử: 443×590 → 1536×2048.
+- Mục "Watermark shop": khoanh vùng watermark cũ trên ảnh mẫu để xóa, và/hoặc đóng logo shop mới (đúng chỗ cũ hoặc ở góc), chỉnh cỡ và độ đậm, xem thử trước. Áp dụng lúc tạo Google Docs / Word.
+
+
+## Post Research 0.2.29
+
+- Nhớ bài đã lấy theo từng trang cá nhân; quét lại cùng trang chỉ ra bài chưa lấy. Có nút quên.
+- Nút "Chép bài" trên từng bài: chữ + ảnh lớn đã qua watermark, dán thẳng vào Docs.
+- Nút story lấy cả tin 24 giờ hiện tại lẫn Tin nổi bật.
+
+
+## Post Research 0.2.30 · ô tích Bài viết / Story
+
+- Post Research: tích Bài viết và/hoặc Story cạnh "Quét link". "Đưa vào bản nháp FB Desk" đưa cả bài lẫn story (vào tab Story).
+- FB Desk › Xếp lịch đăng: tích Bài viết (khoảng cách theo đồng hồ) và/hoặc Story (số phút riêng).

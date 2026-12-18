@@ -2,9 +2,14 @@ if(window.parent!==window){
  const send=document.getElementById('send-desk');
  let sending=false;
  send.hidden=false;
- send.addEventListener('click',()=>{
-  if(sending||!posts.length)return;
-  const articles=posts.map(post=>({
+ send.addEventListener('click',async()=>{
+  if(sending)return;
+  const usePosts=typeof wantPosts!=='function'||wantPosts(),useStories=typeof wantStories==='function'&&wantStories();
+  let stories=[];
+  if(useStories){try{status('Đang lấy story (24 giờ + Tin nổi bật)…');stories=(window.storyEntries||await grabStories()).map(e=>JSON.stringify(e));}catch(e){status('Chưa lấy được story: '+e.message+(usePosts&&posts.length?' Vẫn đưa bài viết.':''));if(!usePosts||!posts.length)return;}}
+  const list=usePosts?posts:[];
+  if(!list.length&&!stories.length)return status('Chưa có bài hay story nào để đưa sang. Bấm Quét link trước.');
+  const articles=list.map(post=>({
    url:post.url,
    blocks:researchLines([{
     ...post,
@@ -17,13 +22,13 @@ if(window.parent!==window){
   sending=true;
   send.disabled=true;
   status('Đang chuyển bài sang bản nháp FB Desk…');
-  window.parent.postMessage({type:'research-import',articles},location.origin);
+  window.parent.postMessage({type:'research-import',articles,stories},location.origin);
  });
  window.addEventListener('message',event=>{
   if(event.source!==window.parent||event.origin!==location.origin||event.data?.type!=='research-import-result')return;
   sending=false;
   send.disabled=false;
   const {ok,result,error}=event.data;
-  status(ok?'Đã thêm '+result.added+' bản nháp · '+result.skipped+' bài đã có.':'Chưa chuyển được bài: '+error);
+  if(ok&&typeof markTaken==='function')markTaken(posts);status(ok?'Đã thêm '+result.added+' bản nháp · '+result.skipped+' bài đã có'+(result.stories!=null?' · '+result.stories+' story':'')+'.':'Chưa chuyển được: '+error);
  });
 }

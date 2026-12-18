@@ -154,14 +154,16 @@ window.addEventListener('message',async event=>{
  if(event.origin!==location.origin||event.source!==researchFrame.contentWindow||event.data?.type!=='research-import')return;
  const reply=payload=>event.source.postMessage({type:'research-import-result',...payload},location.origin);
  try{
-  const articles=event.data.articles;
-  if(!Array.isArray(articles)||!articles.length||articles.length>500)throw Error('Chọn từ 1 đến 500 bài.');
+  const articles=event.data.articles||[],stories=(event.data.stories||[]).filter(x=>typeof x==='string').slice(0,200);
+  if(!Array.isArray(articles)||articles.length>500||(!articles.length&&!stories.length))throw Error('Chọn từ 1 đến 500 bài, hoặc có story.');
   const posts=articles.flatMap(({url,blocks})=>splitPosts(blocks,{key:'research:'+fbUrl(url),url:fbUrl(url)}));
-  const result=await request('merge',{posts});
+  const result=posts.length?await request('merge',{posts}):{added:0,skipped:0};
+  // 0.2.30: story từ Post Research vào thẳng danh sách Story (dòng desk.story/1).
+  if(stories.length){const added=await request('story-add',{items:stories.map(link=>({link}))});result.stories=added.length;}
   await load();
   reply({ok:true,result});
-  $('tab-scenario').click();
-  toast('Đã thêm '+result.added+' bản nháp · '+result.skipped+' bài đã có.');
+  $(posts.length?'tab-scenario':'tab-stories').click();
+  toast('Đã thêm '+result.added+' bản nháp · '+result.skipped+' bài đã có'+(result.stories!=null?' · '+result.stories+' story':'')+'.');
  }catch(error){reply({ok:false,error:error.message});}
 });
 on('add-source',async()=>{const sources=sourceValues();sources.push({id:crypto.randomUUID(),url:'',note:''});await request('sources',{sources});sourceDirty=false;await load();});on('save-sources',saveSources);
@@ -293,7 +295,13 @@ on('reset-unsent',async()=>{
  if(!Number.isSafeInteger(minutes)||minutes<1)throw Error('Khoảng cách đăng không hợp lệ.');
  await enqueue(ids,minutes,true);
 });
+for(const id of ['sch-posts','sch-stories','sch-story-gap']){const el=$(id);if(!el)continue;const v=localStorage.getItem(id);if(v!==null){if(el.type==='checkbox')el.checked=v==='1';else el.value=v;}el.addEventListener('change',()=>localStorage.setItem(id,el.type==='checkbox'?(el.checked?'1':'0'):el.value));}
+// 0.2.30 (3.8.8): tích Bài viết / Story. Story: mọi tin chưa đăng, chưa chờ, đăng từ bây giờ, cách nhau theo số phút ở ô Story.
+async function scheduleStories(){const view=await request('story-list');const busy=new Set(view.jobs.filter(j=>!j.dryRun&&['queued','running','verifying','success','unknown','partial'].includes(j.state)).map(j=>j.postId));const ids=view.stories.filter(s=>!busy.has(s.id)).map(s=>s.id);if(!ids.length)return 0;const gap=Math.max(1,Math.min(1440,Number($('sch-story-gap').value)||30));const jobs=await request('bot-story-schedule',{ids,mode:'now',intervalMinutes:gap,jitterSeconds:60});return jobs.length;}
 on('auto-schedule',async()=>{
+ const doPosts=$('sch-posts')?.checked!==false,doStories=!!$('sch-stories')?.checked;
+ if(!doPosts&&!doStories){scheduleProgress('Tích ít nhất Bài viết hoặc Story.');return;}
+ let storyNote='';if(doStories){try{const n=await scheduleStories();storyNote=n?'Đã xếp '+n+' story, tin đầu đăng ngay.':'Không có story mới để xếp.';}catch(e){storyNote='Story: '+e.message;}if(!doPosts){scheduleProgress(storyNote);toast(storyNote);return;}}
  try{scheduleProgress('Đang kiểm tra các bài cần xếp lịch…');
  const minutes=dial.value().minutes;
  if(!Number.isSafeInteger(minutes)||minutes<1)throw Error('Quay đồng hồ để chọn khoảng cách lớn hơn 0 phút.');
@@ -301,7 +309,8 @@ on('auto-schedule',async()=>{
  if(ids.length)await enqueue(ids,minutes);
  else if(state.bot?.jobs.some(j=>j.state==='queued')){await request('bot-start');await load();scheduleProgress('Đã bật lại hàng chờ; giữ nguyên lịch đặt tay và lịch theo kịch bản.');}
  else throw Error('Không có bài chờ sắp lịch.');
- }catch(e){scheduleProgress('Sắp lịch: '+e.message);throw e;}
+ if(storyNote)toast(storyNote);
+ }catch(e){scheduleProgress('Sắp lịch: '+e.message+(storyNote?' · '+storyNote:''));if(storyNote&&!/Story:/.test(storyNote))return;throw e;}
 });
 on('resume-all',async()=>{await request('bot-start');await load();toast('Đã tiếp tục các bài còn chờ theo lịch hiện có.');});
 on('bot-pause',async()=>{await request('bot-pause');await load();});

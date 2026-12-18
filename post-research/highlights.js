@@ -45,20 +45,28 @@ async function readStoryCard(prev=''){
 }
 // 0.2.27: đọc riêng mục "Tin nổi bật" ở cột trái trang cá nhân (cuộn tới, bấm mũi tên để thấy hết). Không đọc giới thiệu, ảnh đại diện, ảnh bìa.
 async function readHighlightList(){
- const name=(document.querySelector('h1')?.innerText||'').split('\n')[0].trim();
+ let name=[...document.querySelectorAll('[role=main] h1')].find(e=>e.getClientRects().length)?.innerText.split('\n')[0].trim()||'';
  const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const vis=e=>!!e?.getClientRects().length;
  const found=new Map();
  const grab=root=>{for(const a of root.querySelectorAll('a[href*="/stories/"]')){try{const u=new URL(a.href);if(u.searchParams.get('source')!=='profile_highlight'&&!/\/stories\/highlights\//.test(u.pathname))continue;const m=u.pathname.match(/^\/stories\/(?:highlights\/)?(\d+)/);if(m&&!found.has(m[1]))found.set(m[1],{url:u.origin+'/stories/'+m[1]+'/?source=profile_highlight',title:(a.closest('[role=listitem],li')||a).innerText.split('\n').map(s=>s.trim()).filter(s=>s&&!/^\+\s*\d+$/.test(s))[0]?.slice(0,80)||''})}catch{}}};
+ // 0.2.29: tin hiện tại (đăng trong 24 giờ, chưa ghim) — vòng tin quanh ảnh đại diện, link /stories/<id>/… không có source=profile_highlight.
+ // Đọc trước khi cuộn (ảnh đại diện nằm ở đầu trang). Thứ tự trả về: tin hiện tại trước, rồi các mục Tin nổi bật.
+ // Trên trang thật (19/12/2026) vòng tin là link /stories/<id>/… có nhãn "<Tên>, xem tin" ở ảnh đại diện trong bài của chủ trang.
+ // Lấy tên xuất hiện nhiều nhất (chủ trang); bài chia sẻ của người khác cũng có vòng tin nhưng ít hơn.
+ const ring=new Map();for(const a of document.querySelectorAll('[role=main] a[href*="/stories/"]')){try{const u=new URL(a.href);if(u.searchParams.get('source')==='profile_highlight'||/\/stories\/(?:highlights|create)/.test(u.pathname))continue;const who=(a.getAttribute('aria-label')||'').match(/^(.+?),\s*(?:xem tin|view story)/i)?.[1];const m=u.pathname.match(/^\/stories\/(\d+)/);if(!who||!m)continue;const r=ring.get(who)||{n:0,ids:new Set()};r.n++;r.ids.add(m[1]);ring.set(who,r);}catch{}}
+ const owner=[...ring.entries()].sort((a,b)=>b[1].n-a[1].n)[0];
+ if(!name&&owner)name=owner[0];
+ const live=owner?[...owner[1].ids].map(id=>({id,url:'https://www.facebook.com/stories/'+id+'/',title:'Tin hiện tại (24 giờ)'})):[];
  const heading=()=>[...document.querySelectorAll('h2,h3,span')].find(e=>vis(e)&&/^(Tin nổi bật|Featured|Highlights)$/i.test((e.textContent||'').trim()));
  // Mục Tin nổi bật nằm ở cột trái, phía dưới; Facebook chỉ dựng khi cuộn tới.
  let h=null;for(let i=0;i<20&&!(h=heading());i++){window.scrollBy(0,700);await pause(500);}
- if(!h)return {list:[],name};
+ if(!h)return {list:live.map(({url,title})=>({url,title})),name};
  h.scrollIntoView({block:'center'});await pause(1200);
  let box=h;for(let i=0;i<8&&box.parentElement;i++){box=box.parentElement;if(box.querySelector('a[href*="/stories/"]'))break;}
  for(let k=0;k<15;k++){grab(box);const next=[...box.querySelectorAll('[role=button][aria-label]')].find(b=>vis(b)&&/tiếp|next|sau/i.test(b.getAttribute('aria-label')));const before=found.size;if(!next)break;next.click();await pause(900);grab(box);if(found.size===before)break;}
  grab(document);
- return {list:[...found.values()],name};
+ return {list:[...live.filter(x=>!found.has(x.id)).map(({url,title})=>({url,title})),...found.values()],name};
 }
 // Chạy trong tab Facebook: sang tin kế tiếp trong cùng mục.
 function nextStoryCard(){

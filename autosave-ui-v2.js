@@ -51,3 +51,6 @@ export async function progressFilename(){
  const {deskV2,deskPersonas}=await chrome.storage.local.get(['deskV2','deskPersonas']);
  return (await accountFileLabel(deskV2?.bot?.actor,deskPersonas))+'.csv';
 }
+
+// 3.8.8-hub: công tắc gửi trạng thái về Hub và dòng kết nối.
+{const box=document.getElementById('hub-on'),st=document.getElementById('hub-state');if(box){chrome.storage.local.get('deskHubOff').then(v=>{box.checked=!v.deskHubOff});box.onchange=()=>chrome.storage.local.set({deskHubOff:!box.checked});const paint=()=>chrome.storage.session.get('deskHubSeen').then(({deskHubSeen:s})=>{st.textContent=!box.checked?'· đang tắt':!s?'· chưa thử kết nối':s.ok?'· đã kết nối Hub':'· không thấy Hub (Hub chưa chạy)';}).catch(()=>{});paint();setInterval(paint,15000);}}

@@ -1,3 +1,4 @@
+import {initHubReport} from './hub-report.js';
 import {CLAIM_LEAD_MS} from './posting-plan.js';
 import {apiConfig,keyMatches} from './ai-provider.js';
 import {audienceService} from './audience-service.js';
@@ -382,3 +383,6 @@ void audiences.ensure().catch(console.error);
 
 chrome.alarms.clear('desk-comment-runtime').catch(console.error);
 comments.ensureRunner().catch(console.error);
+
+// 3.8.8-hub: báo trạng thái về FB Desk Hub trên máy (chỉ quan sát; Hub không chạy thì bỏ qua).
+initHubReport();

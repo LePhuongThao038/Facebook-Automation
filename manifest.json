@@ -30,7 +30,8 @@
     "https://script.google.com/*",
     "https://script.googleusercontent.com/*",
     "http://127.0.0.1:47833/*",
-    "http://127.0.0.1:47834/*"
+    "http://127.0.0.1:47834/*",
+    "http://127.0.0.1:47840/*"
   ],
   "optional_host_permissions": [
     "https://*/*"
@@ -45,7 +46,9 @@
   "side_panel": {
     "default_path": "dashboard.html"
   },
-  "icons": {"128": "kglobal-icon.png"},
+  "icons": {
+    "128": "kglobal-icon.png"
+  },
   "content_scripts": [
     {
       "matches": [
