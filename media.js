@@ -26,4 +26,4 @@ export function mediaType(header,bytes,expected){
  }
  throw Error('Không nhận diện được tệp '+expected+'. Cần tệp media thật, không phải trang xem/tải xuống.');
 }
-export function mediaOrigins(posts){return [...new Set(posts.flatMap(p=>(p.media||[]).flatMap(m=>{if(m.manifest)return [];if(String(m.url).startsWith('data:')){mediaFetchUrl(m.url);return [];}const original=new URL(m.url),resolved=new URL(mediaFetchUrl(m.url));return [original.origin+'/*',resolved.origin+'/*'];})))];}
+export function mediaOrigins(posts){return [...new Set(posts.flatMap(p=>(p.media||[]).flatMap(m=>{if(m.manifest||/^https:\/\/desk-docx\.invalid\//.test(String(m.url)))return []; /* 3.8.9-docx */if(String(m.url).startsWith('data:')){mediaFetchUrl(m.url);return [];}const original=new URL(m.url),resolved=new URL(mediaFetchUrl(m.url));return [original.origin+'/*',resolved.origin+'/*'];})))];}

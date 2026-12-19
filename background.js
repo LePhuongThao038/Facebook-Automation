@@ -17,6 +17,7 @@ import {refreshSourceMedia} from './source-media.js';
 import {isNewSource,replacePendingPosts} from './replace-pending.js';
 import {facebookBot} from './facebook-bot.js';
 import {getStoryFile,deleteStoryFile} from './story-files.js';
+import {getDocxImage,docxImageId} from './docx-source.js';
 import {storyMediaType,storyFromLink,validStory,STORY_IMAGE_MB,STORY_VIDEO_MB} from './story-model.js';
 import {waitFacebookTab} from './tab-ready.js';
 import {applyCaptionNames} from './caption-name-filter.js';
@@ -118,6 +119,8 @@ async function mediaFile(m,index,{signal,owner='manual'}={}){
   const extension=({'video/quicktime':'mov','image/jpeg':'jpg','video/x-m4v':'m4v'})[type]||type.split('/')[1];
   return storeTransfer(rec.blob,{type,name:'story-'+(index+1)+'.'+extension},owner);
  }
+ // 3.8.9-docx: ảnh gốc lấy từ file Word, đã cất trong IndexedDB lúc đọc nguồn.
+ {const id=docxImageId(m?.url);if(id){const rec=await getDocxImage(id);if(!rec?.blob)throw Error('Ảnh '+(index+1)+' của file Word không còn trên máy. Đọc lại nguồn Word.');return storeTransfer(rec.blob,{type:rec.type,name:'anh-'+(index+1)+'.'+(rec.type.split('/')[1]==='jpeg'?'jpg':rec.type.split('/')[1])},owner);}}
  let url;try{url=mediaFetchUrl(m?.url);}catch(e){throw Error('Tệp '+(index+1)+': '+e.message);}if(!url)throw Error('Media không có liên kết HTTPS hợp lệ.');
  let r;
  if(m.manifest){
