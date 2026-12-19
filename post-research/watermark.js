@@ -1,11 +1,13 @@
 // 0.2.28 · Watermark của shop: xóa vùng watermark cũ (người dùng khoanh trên ảnh mẫu) và/hoặc đóng logo shop mới.
 // Chỉ dùng cho watermark của chính shop người dùng. Cài đặt lưu trong chrome.storage.local (deskWatermark).
 const WM_KEY='deskWatermark';
-const wmDefaults={enabled:false,remove:false,rect:null,add:false,logo:'',pos:'same',size:22,opacity:85,margin:3};
+// 0.3.0: thêm tự nhận diện brand (auto, brands, ignored, removePrinted) và chữ watermark theo mẫu (markText, markTpl). Xem brand-ui.js.
+const wmDefaults={enabled:false,remove:false,rect:null,add:false,logo:'',pos:'same',size:22,opacity:85,margin:3,auto:false,brands:'',ignored:[],removePrinted:true,markText:'',markTpl:1};
 let wmCache=null;
 async function wmSettings(){if(!wmCache)wmCache={...wmDefaults,...((await chrome.storage.local.get(WM_KEY))[WM_KEY]||{})};return wmCache;}
 async function wmSave(next){wmCache={...await wmSettings(),...next};await chrome.storage.local.set({[WM_KEY]:wmCache});return wmCache;}
-const wmActive=s=>s.enabled&&((s.remove&&s.rect)||(s.add&&s.logo));
+const wmAutoOn=s=>s.auto&&!!(String(s.brands||'').trim()||String(s.markText||'').trim());
+const wmActive=s=>s.enabled&&((s.remove&&s.rect)||(s.add&&s.logo)||wmAutoOn(s));
 
 // Lấp vùng chữ nhật bằng màu lan từ viền vào (khuếch tán nhiều tầng). Hợp với nền trơn hoặc chuyển màu;
 // nền nhiều chi tiết sẽ hơi nhòe, nên mặc định đóng logo mới đè lên đúng chỗ đó.
@@ -41,6 +43,8 @@ function wmPlace(s,W,H,lw,lh,r){
 // Nhận Blob ảnh, trả {w,h,data} JPEG. Không bật watermark thì trả null để giữ nguyên byte gốc.
 async function wmProcess(blob){
  const s=await wmSettings();if(!wmActive(s))return null;
+ // 0.3.0: tự nhận diện brand chạy trước (luồng nền), rồi mới tới vùng khoanh tay / logo cũ nếu còn bật.
+ if(wmAutoOn(s)){const out=await bwRunWorker(blob,s);if(!((s.remove&&s.rect)||(s.add&&s.logo)))return out;blob=new Blob([out.data],{type:'image/jpeg'});}
  const b=await createImageBitmap(blob),W=b.width,H=b.height,c=new OffscreenCanvas(W,H),ctx=c.getContext('2d');ctx.drawImage(b,0,0);b.close();
  const r=s.rect?{x:Math.round(s.rect.x*W),y:Math.round(s.rect.y*H),w:Math.round(s.rect.w*W),h:Math.round(s.rect.h*H)}:null;
  if(s.remove&&r)wmInpaint(ctx,W,H,r);

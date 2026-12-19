@@ -28,3 +28,6 @@ section:has(#activity){display:flow-root}#list{clear:both}
 #list .postCard[data-stage=done] :is(label,strong,p,a){color:white}
 #list .postCard[data-stage=partial]{background:#ffe5c1;border-color:#c78537;color:#543817}
 #list .postCard:is([data-stage=failed],[data-stage=saveError]){background:#fbd6d3;border-color:#cd7770;color:#681e1a}
+
+/* 0.3.0: mẫu chữ watermark */
+#bw>label{display:block;margin:6px 0}#bw textarea{width:100%;font:inherit}#bw-tpls{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.bw-tpl{background:#fff;color:inherit;border:2px solid #ddd;padding:4px;font-size:12px}.bw-tpl canvas{width:160px;height:100px;display:block}.bw-tpl.on{border-color:#e0245e}#bw-unknown-list li{margin:4px 0}
