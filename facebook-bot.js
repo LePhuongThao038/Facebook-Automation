@@ -885,8 +885,11 @@ export async function facebookBot(action,payload={}){
    if(start<0||!cell||num(cell)!==d.getDate()||cell.getAttribute('aria-disabled')==='true')throw Error('Không chọn được ngày '+d.getDate()+' trên lịch.');
    botClick(cell.querySelector('[role="button"]')||cell);await sleep(600);
    // Giờ: mốc gần nhất trong danh sách (Facebook chỉ có bước 15 phút).
-   const time=all('input',dialog)[1];botClick(time);const options=await wait(()=>{const o=all('[role="option"]').filter(e=>/^\d{1,2}:\d{2}$/.test(norm(e.innerText)));return o.length?o:null;});
-   const mins=d.getHours()*60+d.getMinutes();const pick=options.map(o=>{const [h,m]=norm(o.innerText).split(':').map(Number);return {o,diff:Math.abs(h*60+m-mins)};}).sort((x,y)=>x.diff-y.diff)[0];
+   // 3.8.9: giao diện tiếng Anh ghi giờ kiểu 12 giờ ("1:15 PM"), tiếng Việt có thể kèm "SA/CH"; bản cũ chỉ nhận "13:15"
+   // nên không tìm thấy mốc giờ nào và dừng ở bước chỉnh giờ (lỗi "Facebook phản hồi quá chậm…").
+   const clock=t=>{const m=norm(t).toLowerCase().replace(/\./g,'').match(/^(\d{1,2}):(\d{2})\s*(am|pm|sa|ch)?$/);if(!m)return null;let h=Number(m[1])%(m[3]?12:24);if(m[3]==='pm'||m[3]==='ch')h+=12;return h*60+Number(m[2]);};
+   const time=all('input',dialog)[1];botClick(time);const options=await wait(()=>{const o=all('[role="option"],[role="menuitemradio"],[role="menuitem"],[role="listbox"] [role="button"]').filter(e=>clock(e.innerText||label(e))!==null);return o.length?o:null;});
+   const mins=d.getHours()*60+d.getMinutes();const pick=options.map(o=>({o,diff:Math.abs(clock(o.innerText||label(o))-mins)})).sort((x,y)=>x.diff-y.diff)[0];
    pick.o.scrollIntoView({block:'center'});await sleep(300);botClick(pick.o);await sleep(600);
    document.documentElement.removeAttribute('data-desk-backdate');
    botClick(find([/^(done|xong|save|lưu)$/i],dialog));await wait(()=>!all('[role="dialog"]').some(isDialog),20000);
