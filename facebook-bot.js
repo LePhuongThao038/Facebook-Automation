@@ -595,6 +595,70 @@ export async function facebookBot(action,payload={}){
     throw Error('Thao tác Story không hợp lệ.');
    }catch(error){return {ok:false,error:error.message,action,uiDiagnostic:diag()};}
   }
+  // 3.8.9-album: TẠO ALBUM (facebook.com/media/set/create/, kiểm tra 19/12/2026): ô "Tên album", ô chọn tệp nhận nhiều ảnh,
+  // sau khi có ảnh hiện ô "Mô tả (không bắt buộc)"; nút quyền riêng tư "Chỉnh sửa quyền riêng tư…" mở hộp "Chọn đối tượng"
+  // (Công khai / Bạn bè / … / Xong); nút "Đăng". Dùng chung giãn cách bấm (bot-permit) và kiểm tra UID với bài viết.
+  if(action.startsWith('album-')){
+   const albumPage=()=>/^\/media\/set\/create\/?$/.test(location.pathname);
+   const main=()=>document.querySelector('[role="main"]')||document.body;
+   const field=re=>all('input[type="text"],textarea').find(e=>visible(e)&&re.test((e.closest('label')?.innerText||'')+' '+label(e)+' '+(e.placeholder||'')));
+   const nameField=()=>field(/tên album|album name/i),descField=()=>field(/mô tả|description/i);
+   const postBtn=()=>buttons().filter(e=>/^(?:đăng|post)$/i.test(label(e))&&visible(e));
+   const thumbs=()=>buttons().filter(e=>/^(?:lựa chọn khác cho ảnh|more options for photo)/i.test(label(e))).length;
+   const failure=/không thể|không tải được|couldn.t|can.t upload|something went wrong|đã xảy ra lỗi|có lỗi xảy ra/i;
+   const alertBox=()=>all('[role="alert"],[role="alertdialog"]').find(e=>failure.test(e.innerText||''));
+   const busy=()=>all('[role="progressbar"]',main()).length>0;
+   const actor=()=>{const want=actorUid(),me=sessionUid();if(!want)throw Error('Nick liên kết chưa có UID. Bấm "Liên kết tài khoản" lại rồi xếp album.');if(!me)throw Error('Chrome Profile này chưa đăng nhập Facebook.');if(want!==me)throw Error('Sai tài khoản đăng: Facebook đang đăng nhập UID '+me+', khác nick đã liên kết (UID '+want+').');rememberActor();};
+   const diag=()=>({stage:action,page:location.pathname,thumbs:thumbs(),post:postBtn().map(e=>({disabled:disabled(e)})),fileInputs:[...document.querySelectorAll('input[type="file"]')].length,visibleButtons:buttons().map(e=>label(e).slice(0,60)).filter(Boolean).slice(0,25)});
+   const want=payload.files?.length||payload.expectedMedia?.length||0;
+   const formOk=()=>(nameField()?.value||'')===payload.album.title&&(!payload.album.description||(descField()?.value||'')===payload.album.description);
+   try{
+    if(!albumPage())throw Error('Không ở trang tạo album (facebook.com/media/set/create).');
+    if(action==='album-open'){actor();await wait(()=>nameField()&&document.querySelector('input[type="file"]'),20000).catch(()=>{throw Error('Trang tạo album chưa hiện ô "Tên album" và ô chọn ảnh.');});if(thumbs())throw Error('Trang tạo album đang có ảnh của bản nháp khác. Bot không ghi đè.');document.documentElement.dataset.facebookDeskJob=payload.jobId;document.documentElement.dataset.facebookDeskToken=payload.token;return {ok:true,uiDiagnostic:diag()};}
+    cancel();actor();
+    if(action==='album-upload'){
+     const files=[];for(const f of payload.files){if(f.transferId){const record=globalThis.__deskStagedFiles?.get(f.transferId);if(!record||record.next!==f.chunks||record.size!==f.size)throw Error('Chưa chuyển đủ tệp '+f.name);files.push(new File(record.parts,f.name,{type:f.type}));}else files.push(new File([Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0))],f.name,{type:f.type}));}
+     const input=[...document.querySelectorAll('input[type="file"]')].find(i=>!i.disabled&&i.multiple);if(!input)throw Error('Không thấy ô chọn nhiều ảnh của trang tạo album.');
+     const dt=new DataTransfer();for(const f of files)dt.items.add(f);input.files=dt.files;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+     for(const x of payload.files)if(x.transferId)globalThis.__deskStagedFiles?.delete(x.transferId);
+     const start=Date.now();let stable=0;
+     while(Date.now()-start<Math.max(120000,want*15000)){await sleep(1000);cancel();const a=alertBox();if(a)throw Error('Facebook báo lỗi khi nhận ảnh: '+String(a.innerText).replace(/\s+/g,' ').slice(0,160));stable=thumbs()===want&&!busy()?stable+1:0;
+      if(stable>=3){const proof={id:crypto.randomUUID(),jobId:payload.jobId,token:payload.token,expected:payload.expectedMedia,count:want};globalThis.__deskMediaProof=proof;return {ok:true,count:want,proofId:proof.id,uiDiagnostic:diag()};}}
+     throw Error('Album mới nhận '+thumbs()+'/'+want+' ảnh sau thời gian chờ. Chưa đăng.');
+    }
+    if(action==='album-fill'){
+     const n=nameField();if(!n)throw Error('Không thấy ô "Tên album".');inputValue(n,payload.album.title);
+     if(payload.album.description){const d=await wait(()=>descField(),10000).catch(()=>null);if(!d)throw Error('Không thấy ô "Mô tả" của album.');inputValue(d,payload.album.description);}
+     await wait(formOk,5000).catch(()=>{throw Error('Tên/mô tả album chưa khớp sau khi điền.');});return {ok:true};
+    }
+    if(action==='album-public'){
+     const priv=buttons().find(e=>/chỉnh sửa quyền riêng tư|edit privacy/i.test(label(e)));if(!priv)throw Error('Không thấy nút quyền riêng tư của album.');
+     if(/công khai|public/i.test(label(priv)))return {ok:true,audience:'public'};
+     botClick(priv);const dlg=await wait(()=>all('[role="dialog"]').find(d=>/chọn đối tượng|select audience|ai có thể xem/i.test(d.innerText||'')),10000);
+     const opt=[...dlg.querySelectorAll('[role="radio"],input[type="radio"],label,[tabindex]')].find(e=>/^(?:công khai|public)\b/i.test(String(e.innerText||e.closest('label')?.innerText||label(e)).trim()));if(!opt)throw Error('Không thấy lựa chọn "Công khai".');botClick(opt);await sleep(500);
+     const done=buttons(dlg).find(e=>/^(?:xong|done|lưu|save)$/i.test(label(e)));if(done)botClick(done);
+     await wait(()=>buttons().some(e=>/chỉnh sửa quyền riêng tư|edit privacy/i.test(label(e))&&/công khai|public/i.test(label(e))),10000).catch(()=>{throw Error('Chưa đổi được quyền xem album sang Công khai.');});
+     return {ok:true,audience:'public'};
+    }
+    if(action==='album-commit'){
+     if(globalThis.__deskSubmitAttempt?.jobId===payload.jobId&&globalThis.__deskSubmitAttempt.token===payload.token)throw Error('Lượt này đã bấm Đăng album; không bấm lần hai.');
+     const proofOf=()=>{const p=globalThis.__deskMediaProof;if(!p||p.jobId!==payload.jobId||p.token!==payload.token)throw Error('Dừng an toàn: chưa có bằng chứng tải ảnh album của lượt này.');if(thumbs()!==want)throw Error('Số ảnh trong album đã thay đổi ('+thumbs()+'/'+want+').');return {jobId:payload.jobId,token:payload.token,count:want,images:want,videos:0,proofId:p.id};};
+     let permission;const permitStart=Date.now();
+     do{
+      if(Date.now()-permitStart>300000)throw Error('Chờ quyền bấm Đăng quá 5 phút. Chưa bấm.');
+      cancel();const restriction=globalThis.deskRestriction?.();if(restriction)throw Error(restriction);actor();if(!formOk())throw Error('Tên/mô tả album đã thay đổi.');
+      permission=await chrome.runtime.sendMessage({type:'bot-permit',jobId:payload.jobId,token:payload.token,mediaProof:proofOf(),audienceProof:{jobId:payload.jobId,token:payload.token,mode:'default'}});
+      if(permission?.data?.waitMs){let left=Math.min(120000,permission.data.waitMs);while(left>0){const part=Math.min(250,left);await sleep(part);left-=part;cancel();}}
+     }while(permission?.data?.waitMs);
+     if(!permission?.ok)throw Error(permission?.error||'Bot đã dừng hoặc lượt đăng đã được sử dụng.');
+     let b;try{proofOf();if(!formOk())throw Error('Dừng an toàn: tên/mô tả album đã thay đổi.');const list=postBtn();if(list.length!==1||disabled(list[0]))throw Error('Dừng an toàn: nút Đăng album chưa sẵn sàng.');b=list[0];}
+     catch(error){await chrome.runtime.sendMessage({type:'bot-abort-before-click',jobId:payload.jobId,token:payload.token,reason:error.message}).catch(()=>{});throw error;}
+     globalThis.__deskSubmitAttempt={jobId:payload.jobId,token:payload.token,at:Date.now()};b.scrollIntoView({block:'center'});botClick(b);void chrome.runtime.sendMessage({type:'bot-clicked',jobId:payload.jobId,token:payload.token}).catch(()=>{});
+     return {ok:true,clicked:true,uiDiagnostic:diag()};
+    }
+    throw Error('Thao tác album không hợp lệ.');
+   }catch(error){return {ok:false,error:error.message,action,uiDiagnostic:diag()};}
+  }
   if(action==='open'||action==='resume-open'){
    let actor;const quick=quickActor();
    if(quick==='mismatch')throw Error('Sai tài khoản đăng: Facebook đang đăng nhập UID '+sessionUid()+'.');

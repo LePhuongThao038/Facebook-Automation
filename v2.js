@@ -159,7 +159,8 @@ window.addEventListener('message',async event=>{
  try{
   const articles=event.data.articles||[],stories=(event.data.stories||[]).filter(x=>typeof x==='string').slice(0,200);
   if(!Array.isArray(articles)||articles.length>500||(!articles.length&&!stories.length))throw Error('Chọn từ 1 đến 500 bài, hoặc có story.');
-  const posts=articles.flatMap(({url,blocks})=>splitPosts(blocks,{key:'research:'+fbUrl(url),url:fbUrl(url)}));
+  // 3.8.9-album: Post Research gửi album kèm {title, description}; bài nhận post.album để runner tạo album thay vì đăng bài.
+  const posts=articles.flatMap(({url,blocks,album})=>splitPosts(blocks,{key:'research:'+fbUrl(url),url:fbUrl(url)}).map(p=>album&&typeof album.title==='string'?{...p,album:{title:album.title.slice(0,200),description:String(album.description||'').slice(0,5000)},title:'Album: '+album.title.slice(0,200)}:p));
   const result=posts.length?await request('merge',{posts}):{added:0,skipped:0};
   // 0.2.30: story từ Post Research vào thẳng danh sách Story (dòng desk.story/1).
   if(stories.length){const added=await request('story-add',{items:stories.map(link=>({link}))});result.stories=added.length;}

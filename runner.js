@@ -46,6 +46,26 @@ async function execute(j){
  const ensureVisible=async()=>{try{const [read]=await chrome.scripting.executeScript({target:{tabId},func:()=>document.visibilityState});if(read?.result==='visible')return;const t=await chrome.tabs.get(tabId);await chrome.tabs.update(tabId,{active:true});const w=await chrome.windows.get(t.windowId);if(w.state==='minimized')await chrome.windows.update(w.id,{state:'normal'});await chrome.windows.update(w.id,{focused:true});await sleep(1500);}catch{}};
  const action=async(name,extra={})=>{if(name.startsWith('share-')||['open','resume-open','upload','upload-check','check','commit','story-open','story-upload','story-check','story-commit'].includes(name))await ensureVisible();const r=(await chrome.scripting.executeScript({target:{tabId},func:facebookBot,args:[name,{...auth,actor:j.actor,verifiedSelfUrl,text:j.post.text,audience:'default',expectedMedia:j.expectedMedia||j.post.media.map(m=>m.type),...extra}]}))[0]?.result;if(!r?.ok){const e=Error(r?.error||'Facebook không phản hồi.');e.options=r?.options;e.action=name;e.uiDiagnostic=r?.uiDiagnostic;throw e;}return r;};
  try{
+  // 3.8.9-album: lượt TẠO ALBUM (bài có post.album = {title, description}). Dùng chung hàng chờ, giãn cách bấm và kiểm tra UID.
+  if(j.post.album){
+   const ax=(name,extra={})=>action(name,{album:j.post.album,...extra});
+   if(!j.post.media.length||j.post.media.some(m=>m.type!=='image'))throw Error('Album cần ít nhất 1 ảnh và chỉ nhận ảnh.');
+   if(!String(j.post.album.title||'').trim())throw Error('Album chưa có tên.');
+   await checkpoint('Tải ảnh cho album');files=[];for(let i=0;i<j.post.media.length;i++){files.push(await rpc('runner-media',{...auth,index:i}));}
+   await checkpoint('Mở trang tạo album');const tab=await openWorkTab({url:'https://www.facebook.com/media/set/create/',active:true},j.id,true);tabId=tab.id;
+   await checkpoint('Chờ Facebook');await loaded(tabId);await checkpoint('Facebook đã tải xong',{facebookTabId:tabId});
+   await ensureVisible();await ax('album-open');
+   for(const file of files.filter(f=>f.transferId)){for(let index=0;index<file.chunks;index++){if(index%8===0)await checkpoint('Chuyển ảnh '+(files.indexOf(file)+1)+'/'+files.length);const part=await rpc('runner-media-chunk',{...auth,transferId:file.transferId,index});const staged=(await chrome.scripting.executeScript({target:{tabId},func:stageMediaChunk,args:[{...auth,file,index,base64:part.base64}]}))[0]?.result;if(!staged?.ok)throw Error(staged?.error||'Không chuyển được ảnh.');}}
+   await checkpoint('Tải ảnh lên album');await ensureVisible();const up=await ax('album-upload',{files});await rpc('runner-media-release',auth);await checkpoint('Ảnh album đã sẵn sàng',{evidence:{type:'media',count:up.count,proofId:up.proofId}});
+   await checkpoint('Điền tên và mô tả album');await ax('album-fill');
+   await checkpoint('Đặt album Công khai');await ax('album-public');
+   if(j.dryRun){await rpc('runner-finish',{...auth,result:{state:'cancelled',dryRun:true,url:'',message:'Chạy thử album xong: đã tải '+up.count+' ảnh, điền tên/mô tả, đặt Công khai. Không bấm Đăng; đóng tab để bỏ bản nháp.'}});completed=true;status.textContent='Chạy thử album xong: '+j.post.title;return;}
+   await ensureVisible();await ax('album-commit');submitted=true;
+   await checkpoint('Chờ Facebook tạo album');let here=null;const start=Date.now();
+   while(Date.now()-start<Math.max(180000,files.length*20000)){await sleep(2000);here=await chrome.tabs.get(tabId).catch(()=>null);if(here?.url&&!/\/media\/set\/create/.test(here.url))break;}
+   if(!here?.url||/\/media\/set\/create/.test(here.url))throw Error('Đã bấm Đăng album nhưng Facebook chưa rời trang tạo album. Kiểm tra album trên Facebook; không tự đăng lại.');
+   await rpc('runner-finish',{...auth,result:{state:'success',url:/\/media\/set\//.test(here.url)?here.url:'',published:true,source:'Facebook rời trang tạo album sau khi bấm Đăng',message:'Đã tạo album "'+j.post.album.title+'" ('+files.length+' ảnh, Công khai).'}});completed=true;status.textContent='Đã tạo album: '+j.post.album.title;return;
+  }
   // 3.8.7-story: lượt ĐĂNG STORY (vùng riêng). Dùng chung giãn cách bấm, kiểm tra nick và ghi submittedAt trước khi bấm.
   if(j.kind==='story'){
    const kind=j.post.storyKind;const sx=(name,extra={})=>action(name,{storyKind:kind,...extra});
