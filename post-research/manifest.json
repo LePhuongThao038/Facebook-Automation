@@ -17,7 +17,9 @@
     "https://*.fbsbx.com/*",
     "https://www.googleapis.com/*",
     "https://generativelanguage.googleapis.com/*",
-    "https://docs.googleapis.com/*"
+    "https://docs.googleapis.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://docs.google.com/*"
   ],
   "action": {
     "default_title": "Mở sổ nghiên cứu"
