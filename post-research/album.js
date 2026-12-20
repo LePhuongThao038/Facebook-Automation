@@ -15,10 +15,13 @@ function albumReadPage(set){
  const total=Number((lines[statsAt]||'').match(/([\d.,]+)\s*(?:mục|items?)/i)?.[1]?.replace(/[.,]/g,'')||0);
  return {title,description,ids,total};
 }
-function albumPhotoSrc(){
- const imgs=[...document.querySelectorAll('img')].filter(i=>/fbcdn|scontent/.test(i.currentSrc||i.src)&&i.getBoundingClientRect().width>200);
+// 0.3.1-album: chỉ lấy ẢNH CHÍNH của trình xem (img data-visualcompletion="media-vc-image"). Bản đầu lấy "ảnh lớn nhất trên
+// trang": trên GPM (tab nền) trình xem chưa vẽ ảnh nên bắt nhầm logo/ảnh đại diện của trang, mọi ảnh album thành cùng 1 ảnh.
+function albumPhotoSrc(prev){
+ const imgs=[...document.querySelectorAll('img[data-visualcompletion="media-vc-image"]')].filter(i=>/fbcdn|scontent/.test(i.currentSrc||i.src)&&i.complete&&i.naturalWidth>=300);
  imgs.sort((a,b)=>b.naturalWidth*b.naturalHeight-a.naturalWidth*a.naturalHeight);
- return imgs[0]?{src:imgs[0].currentSrc||imgs[0].src,w:imgs[0].naturalWidth,h:imgs[0].naturalHeight}:null;
+ const im=imgs[0];if(!im)return null;const src=im.currentSrc||im.src;if(prev&&src===prev)return null;
+ return {src,w:im.naturalWidth,h:im.naturalHeight};
 }
 function albumSet(link){try{const u=new URL(link);return u.searchParams.get('set')?.match(/^a\.\d+$/)?.[0]||'';}catch{return '';}}
 // Trang danh sách album (…/photos_albums hoặc ?sk=photos_albums): đọc mọi album, bỏ album hệ thống (ảnh đại diện, ảnh bìa…).
@@ -56,11 +59,11 @@ async function albumRun(link,say){
   if(!info)throw Error('Không đọc được album (album riêng tư hoặc Facebook chưa tải).');
   // Kéo xuống tới khi đủ số mục hoặc không thêm ảnh mới.
   for(let still=0;still<4&&(!info.total||info.ids.length<info.total);){say(`Đang cuộn album: ${info.ids.length}${info.total?'/'+info.total:''} ảnh…`);await exec(()=>window.scrollTo(0,document.body.scrollHeight));await new Promise(r=>setTimeout(r,1800));const next=await exec(albumReadPage,[set]);still=next.ids.length>info.ids.length?0:still+1;info={...next,title:info.title,description:info.description||next.description};}
-  const s=await wmSettings(),wmOn=wmActive(s),pics=[];
+  const s=await wmSettings(),wmOn=wmActive(s),pics=[];let lastSrc='';
   for(const [i,id] of info.ids.entries()){
    say(`Ảnh ${i+1}/${info.ids.length}: đang lấy cỡ gốc…`);
    await chrome.tabs.update(tab.id,{url:`https://www.facebook.com/photo/?fbid=${id}&set=${set}`});
-   const ph=await until(()=>exec(albumPhotoSrc),20000);if(!ph)throw Error('Không lấy được ảnh '+(i+1)+' (fbid '+id+').');
+   const ph=await until(()=>exec(albumPhotoSrc,[lastSrc]),30000);if(!ph)throw Error('Không lấy được ảnh '+(i+1)+' (fbid '+id+'): trình xem ảnh chưa hiện ảnh chính.');lastSrc=ph.src;
    let blob=await (await fetch(ph.src)).blob();
    if(wmOn){say(`Ảnh ${i+1}/${info.ids.length}: đang xử lý watermark…`);const out=await wmProcess(blob);blob=new Blob([out.data],{type:'image/jpeg'});}
    pics.push(blob);
