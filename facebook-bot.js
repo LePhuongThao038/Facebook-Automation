@@ -874,7 +874,9 @@ export async function facebookBot(action,payload={}){
     const restriction=globalThis.deskRestriction?.();if(restriction)throw Error(restriction);
     const alert=all('[role="alert"],[role="alertdialog"],[role="dialog"]').find(e=>failure.test(e.innerText||''));
     if(alert)throw Error('Facebook báo lỗi sau khi bấm Đăng: '+String(alert.innerText||'').replace(/\s+/g,' ').slice(0,160));
-    const review=globalThis.__deskReviewComposer;const busy=all('[role="dialog"],[role="status"],[role="alert"],[aria-live]').some(e=>/đang đăng|đang tải lên|đang xử lý video|posting|uploading|processing video|(?:your )?reel is being processed|正在发布|正在上传|正在处理视频/i.test(e.innerText||'')||(e.matches('[role="dialog"]')&&e.querySelector('[role="progressbar"]')));const open=busy||composerCandidates().length>0||Boolean(review?.root&&visible(review.root));
+    const review=globalThis.__deskReviewComposer;// 3.8.9: Diễm 1 (19/12): bài đã lên ("Just now") mà bot vẫn chờ hộp soạn 3 phút. Chỉ tính phần tử ĐANG HIỆN, và hộp
+    // "Post settings" đã nhớ chỉ còn mở khi vẫn còn ô soạn hoặc nút Đăng; vùng aria-live ẩn hay khung rỗng còn trong DOM không tính.
+    const busy=all('[role="dialog"],[role="status"],[role="alert"],[aria-live]').filter(visible).some(e=>/đang đăng|đang tải lên|đang xử lý video|posting|uploading|processing video|(?:your )?reel is being processed|正在发布|正在上传|正在处理视频/i.test(e.innerText||'')||(e.matches('[role="dialog"]')&&e.querySelector('[role="progressbar"]')));const open=busy||composerCandidates().length>0||Boolean(review?.root&&visible(review.root)&&(draftEditors(review.root).length||buttons(review.root).some(e=>visible(e)&&publishName(e))));
     closed=open?0:closed+1;
     if(closed>=4)return {ok:true,published:true,waitedMs:Date.now()-start};
     await sleep(500);
