@@ -31,6 +31,10 @@ action('autosave-folder',async()=>{
  try{const value=await call('autosave-folder');setPath(value.path);actionStatus.textContent='Đã yêu cầu Windows mở thư mục CSV: '+location.textContent;}
  catch{actionStatus.textContent='Chưa mở được thư mục vì bộ nối Windows chưa hoạt động. Thư mục và cách xử lý đã hiển thị bên dưới.';explainFolderError();}
 });
+// 3.8.8: đổi thư mục tự lưu (CSV tiến độ và file link bài đã đăng). Để trống = về thư mục mặc định.
+action('autosave-change',async()=>{const value=prompt('Thư mục lưu CSV (đường dẫn đầy đủ, ví dụ D:\\FB Desk\\Autosave). Để trống để dùng thư mục mặc định:',location.textContent||'');if(value===null)return;actionStatus.textContent='Đang đổi thư mục…';const r=await chrome.runtime.sendMessage({type:'autosave-set',path:value});if(!r?.ok)throw Error(r?.error||'Không đổi được thư mục. Bộ nối Windows cần bản 3.8.8.');setPath(r.data.path);actionStatus.textContent='Từ giờ CSV lưu tại: '+r.data.path;});
+const links=$('autosave-links');function paintLinks(v){if(!v||!links)return;links.textContent=v.ok?'File link bài đã đăng ('+new Date(v.at).toLocaleTimeString('vi-VN')+'): '+(v.files||[]).join(' · '):'Chưa ghi được file link bài đã đăng: '+(v.error||'');}
+chrome.storage.local.get('deskLinksStatus').then(v=>paintLinks(v.deskLinksStatus));chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&c.deskLinksStatus)paintLinks(c.deskLinksStatus.newValue);});
 action('autosave-copy-path',async()=>{await navigator.clipboard.writeText(location.textContent||fallbackPath);actionStatus.textContent='Đã sao chép đường dẫn thư mục CSV.';});
 action('autosave-download',async()=>{
  actionStatus.textContent='Đang tạo bản CSV dự phòng…';const csv=await call('autosave-download');
@@ -47,3 +51,6 @@ export async function progressFilename(){
  const {deskV2,deskPersonas}=await chrome.storage.local.get(['deskV2','deskPersonas']);
  return (await accountFileLabel(deskV2?.bot?.actor,deskPersonas))+'.csv';
 }
+
+// 3.8.8-hub: công tắc gửi trạng thái về Hub và dòng kết nối.
+{const box=document.getElementById('hub-on'),st=document.getElementById('hub-state');if(box){chrome.storage.local.get('deskHubOff').then(v=>{box.checked=!v.deskHubOff});box.onchange=()=>chrome.storage.local.set({deskHubOff:!box.checked});const paint=()=>chrome.storage.session.get('deskHubSeen').then(({deskHubSeen:s})=>{st.textContent=!box.checked?'· đang tắt':!s?'· chưa thử kết nối':s.ok?'· đã kết nối Hub':'· không thấy Hub (Hub chưa chạy)';}).catch(()=>{});paint();setInterval(paint,15000);}}

@@ -10,7 +10,14 @@ try{
   const m=await import('/media-transfer.js');const size=65*1024*1024+17;const blob=new Blob([new Uint8Array(size-1),new Uint8Array([123])],{type:'video/mp4'});
   const file=await m.storeTransfer(blob,{name:'large.mp4',type:'video/mp4'},'job:token');let denied=false;try{await m.transferChunk(file.transferId,0,'wrong');}catch{denied=true;}
   document.documentElement.dataset.facebookDeskJob='job';document.documentElement.dataset.facebookDeskToken='token';let largest=0;
-  for(let index=0;index<file.chunks;index++){const part=await m.transferChunk(file.transferId,index,'job:token');largest=Math.max(largest,part.base64.length);const staged=m.stageMediaChunk({file,index,base64:part.base64,jobId:'job',token:'token'});if(!staged.ok)throw Error(staged.error);}
+  const inject=(0,eval)('('+m.stageMediaChunk.toString()+')');
+  for(let index=0;index<file.chunks;index+=4){
+   const count=Math.min(4,file.chunks-index);
+   const parts=await Promise.all(Array.from({length:count},(_,offset)=>m.transferChunk(file.transferId,index+offset,'job:token')));
+   largest=Math.max(largest,...parts.map(part=>part.base64.length));
+   const staged=inject({file,index,parts:parts.map(part=>part.base64),jobId:'job',token:'token'});
+   if(!staged.ok)throw Error(staged.error);
+  }
   const record=globalThis.__deskStagedFiles.get(file.transferId);const built=new File(record.parts,file.name,{type:file.type});const last=new Uint8Array(await built.slice(-1).arrayBuffer())[0];
   const stopped=m.stageMediaChunk({file,index:0,base64:'AA==',jobId:'job',token:'old'});
   await m.releaseTransfers('job:token');let removed=false;try{await m.transferChunk(file.transferId,0,'job:token');}catch{removed=true;}

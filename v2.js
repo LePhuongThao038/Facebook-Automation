@@ -5,9 +5,11 @@ import {docsSource,htmlBlocks,splitPosts,parseTime,safeUrl,fbUrl} from './scenar
 import {vietnamTime,logMessage} from './display-time.js';
 import {resetCandidate,resetCopy,captionIssue,mediaOnlyPost} from './automation-model.js';
 import {postingOrder,DEFAULT_INTERVAL_MINUTES} from './posting-plan.js';
+import {createScheduleDial,formatGap} from './schedule-dial.js';
 import {mediaOrigins} from './media.js';
 import {readProgressFile} from './csv-progress.js';
 import {countdownText} from './countdown.js';
+import {docxToHtml,fetchDocx} from './docx-source.js';
 const $=id=>document.getElementById(id);let state={sources:[],posts:[],logs:[],settings:{}},selected=null,sourceDirty=false,postDirty=false,busy=false;
 const labels={draft:'Chờ chuẩn bị',scheduled:'Đã hẹn nhắc',prepared:'Đã điền Facebook',success:'Đã đăng',error:'Lỗi chuẩn bị',ai:'AI đã xử lý',ai_error:'Lỗi AI',due:'Đến lịch',cancelled:'Đã hủy lịch',queued:'Chờ tự đăng',running:'Đang xử lý',verifying:'Đã gửi · đang tìm link',failed:'Chưa đăng / lỗi',partial:'Đã đăng, thiếu bước',unknown:'Cần đối soát'};
 const LOG_GROUPS={ai:['ai'],ai_error:['ai_error'],success:['success'],error:['error','failed','partial','unknown'],waiting:['queued','scheduled','due'],running:['running','verifying'],cancelled:['cancelled']};
@@ -26,7 +28,9 @@ function renderSources(){if(sourceDirty)return;$('sources').replaceChildren();fo
  const el=make('div',undefined,'source');el.dataset.id=s.id;const head=make('div',undefined,'source-head');head.append(make('b','NGUỒN '+String(index+1).padStart(2,'0')),button('Xóa nguồn',async()=>{const all=sourceValues().filter(x=>x.id!==s.id);await request('sources',{sources:all});sourceDirty=false;await load();}));
  const fields=make('div',undefined,'source-fields');const input=make('input');input.type='url';input.value=s.url;input.id='source-'+s.id;input.placeholder='https://docs.google.com/document/d/…';const label=make('label','Nguồn bài đăng');label.htmlFor=input.id;const note=make('textarea');note.value=s.note;note.id='note-'+s.id;note.placeholder='Ví dụ: Viết caption tự nhiên, tinh nghịch, giữ emoji; không thêm hashtag. Có thể ghi lịch đăng ở đây.';const noteLabel=make('label','Hướng dẫn caption / lịch');noteLabel.htmlFor=note.id;fields.append(label,input,noteLabel,note);const tools=make('div',undefined,'source-tools');tools.append(button('↗ Mở Docs',()=>chrome.tabs.create({url:docsSource(input.value).url})),button('Đọc nguồn này',async()=>{await saveSources();await readSource({id:s.id,url:input.value,note:note.value,replacePending:true});await load();}));el.append(head,fields,tools);el.addEventListener('input',()=>sourceDirty=true);$('sources').append(el);
  }$('source-count').textContent=state.sources.length+' nguồn';}
-async function readSource(s){$('source-progress').textContent='Đang đọc Google Docs…';try{const {html,source}=await request('fetch-doc',{url:s.url});const posts=splitPosts(htmlBlocks(html),source);const result=await request('merge',{posts,replacePending:Boolean(s.replacePending)});$('source-progress').textContent=`Đã nhận ${posts.length} bài · Thêm ${result.added} bài mới · Giữ ${result.skipped} bài đã nhập · Nguồn ${result.sourceImages??0} ảnh · Phục hồi ${result.mediaRecovered??0} bài · Cập nhật ảnh ${result.mediaRefreshed??0} bài · ${result.mediaBlocked??0} bài bị chặn/chờ xử lý.`+(result.replaced?.removed?` · Đã thay ${result.replaced.removed} bài chờ đăng của nguồn cũ (hủy ${result.replaced.cancelled} lịch; có sao lưu)`+(result.replaced.kept?`, giữ ${result.replaced.kept} bài đang đăng/cần đối soát.`:'.'):'');}catch(e){$('source-progress').textContent='Không đọc được nguồn: '+e.message;throw e;}}
+// 3.8.9-docx: Docs quá lớn (file .docx trên Drive, ảnh cỡ gốc nhúng thẳng) thì đọc bản Word, ảnh gốc cất vào IndexedDB.
+async function readDoc(s){try{return await request('fetch-doc',{url:s.url});}catch(e){if(!/quá lớn|10 MB/.test(e.message))throw e;$('source-progress').textContent='Docs lớn, đang tải bản Word giữ ảnh gốc…';const {buf,id}=await fetchDocx(s.url);const source=docsSource(s.url);const {html}=await docxToHtml(buf,'docs-'+id,t=>$('source-progress').textContent=t);return {html,source};}}
+async function readSource(s){$('source-progress').textContent='Đang đọc Google Docs…';try{const {html,source}=s.html?s:await readDoc(s);const posts=splitPosts(htmlBlocks(html),source);const result=await request('merge',{posts,replacePending:Boolean(s.replacePending)});$('source-progress').textContent=`Đã nhận ${posts.length} bài · Thêm ${result.added} bài mới · Giữ ${result.skipped} bài đã nhập · Nguồn ${result.sourceImages??0} ảnh · Phục hồi ${result.mediaRecovered??0} bài · Cập nhật ảnh ${result.mediaRefreshed??0} bài · ${result.mediaBlocked??0} bài bị chặn/chờ xử lý.`+(result.replaced?.removed?` · Đã thay ${result.replaced.removed} bài chờ đăng của nguồn cũ (hủy ${result.replaced.cancelled} lịch; có sao lưu)`+(result.replaced.kept?`, giữ ${result.replaced.kept} bài đang đăng/cần đối soát.`:'.'):'');}catch(e){$('source-progress').textContent='Không đọc được nguồn: '+e.message;throw e;}}
 const cardTimes=new Map();
 function cardControls(post){
  const jobs=state.bot?.jobs||[],job=jobs.find(j=>j.postId===post.id&&!['failed','cancelled'].includes(j.state));
@@ -41,12 +45,15 @@ function cardControls(post){
   const origins=mediaOrigins([post]);
   if(origins.length&&!await chrome.permissions.request({origins}))throw Error('Cần quyền đọc ảnh/video của bài.');
   const dueAt=await request('bot-card-schedule',{id:post.id,mode,dueAt:value?value+'+07:00':''});
-  cardTimes.delete(post.id);await load();toast('Đã xếp lịch đăng lúc '+vietnamTime(dueAt));
+  cardTimes.delete(post.id);await load();toast((mode==='dry'?'Đã xếp CHẠY THỬ (không đăng) lúc ':'Đã xếp lịch đăng lúc ')+vietnamTime(dueAt));
  }
  const now=button('Đăng ngay',()=>schedule('now')),save=button('Lưu giờ',()=>schedule('manual'));
+ // 3.8.7: chạy thử đủ các bước tới trước nút Đăng, không đăng; tải về cấu trúc giao diện để kiểm thử.
+ const dry=button('Chạy thử',()=>schedule('dry'));dry.title='Chạy đủ các bước tới trước nút Đăng rồi bỏ bản nháp. Không đăng gì lên Facebook.';
+ const shot=job?.uiSnapshot?button('Tải cấu trúc giao diện',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(job.uiSnapshot,null,1)],{type:'application/json'}));a.download='ui-snapshot-bai-'+(post.number||'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);}):null;
  save.title='Lưu lịch đăng';save.setAttribute('aria-label',save.title);
- now.disabled=input.disabled=save.disabled=post.state==='success'||Boolean(job&&job.state!=='queued');
- group.append(now,input,save);
+ now.disabled=dry.disabled=input.disabled=save.disabled=post.state==='success'||Boolean(job&&job.state!=='queued');
+ group.append(now,dry,input,save);if(shot)group.append(shot);
  if(job?.state==='queued'){const clock=make('span',undefined,'queue-countdown');clock.dataset.dueAt=job.dueAt;clock.dataset.gap=String(job.minGapMs||0);clock.setAttribute('role','timer');group.append(clock);}
  return group;
 }
@@ -74,15 +81,15 @@ function renderCSVProgress(){
  if(!state.posts.length)container.append(make('p','CSV đã được lưu. Đọc nguồn Docs để tự động đối chiếu các bài.'));
 }
 function render(){renderSources();renderCSVProgress();$('ai-status').textContent=state.settings.mode==='team'?'GPT của team':state.settings.mode==='web'?'✦ Gemini web · Auto':state.keyConfigured?'✦ AI API · '+(state.settings.model||'chưa chọn model'):'AI chưa cấu hình';
- if(!frequencyReady){setFrequency(state.bot?.threeMinuteSchedule?state.bot.intervalMinutes||DEFAULT_INTERVAL_MINUTES:DEFAULT_INTERVAL_MINUTES);frequencyReady=true;}$('bot-pause').hidden=!state.bot?.enabled;
- const paused=(state.bot?.jobs||[]).filter(j=>j.state==='queued'&&(!state.bot.enabled||(state.bot.cardsOnly&&!j.cardScheduled)));
+ if(!frequencyReady){dial.setMinutes(state.bot?.intervalMinutes||DEFAULT_INTERVAL_MINUTES);frequencyReady=true;}dial.setCount(schedulableIds().length);$('bot-pause').hidden=!state.bot?.enabled;
+ const paused=(state.bot?.jobs||[]).filter(j=>j.kind!=='story'&&j.state==='queued'&&(!state.bot.enabled||(state.bot.cardsOnly&&!j.cardScheduled)));
  $('resume-all').hidden=!paused.length;$('pause-reason').hidden=!paused.length;
  if(paused.length){
   $('resume-all').textContent='Tiếp tục tất cả ('+paused.length+')';
   const problem=state.logs.find(l=>['unknown','partial','failed'].includes(l.status));
   $('pause-reason').textContent=state.bot.enabled?'Một số bài chưa được bật tự đăng.':state.bot.pauseReason||('Hàng chờ đang dừng.'+(problem?' Sự cố gần nhất: '+problem.title+' · '+problem.message:''));
  }
- const dates=new Set(state.logs.map(l=>new Date(l.at).toLocaleDateString('en-CA',{timeZone:'Asia/Ho_Chi_Minh'})));$('days').textContent=dates.size;$('success').textContent=new Set(state.logs.filter(l=>l.status==='success').map(l=>l.postId)).size;$('failed').textContent=new Set(state.logs.filter(l=>['error','failed','partial','unknown'].includes(l.status)).map(l=>l.postId)).size;$('post-count').textContent=state.posts.length;
+ const dates=new Set(state.logs.map(l=>new Date(l.at).toLocaleDateString('en-CA',{timeZone:'Asia/Ho_Chi_Minh'})));$('days').textContent=dates.size;$('success').textContent=new Set(state.logs.filter(l=>l.kind!=='story'&&l.status==='success').map(l=>l.postId)).size;$('failed').textContent=new Set(state.logs.filter(l=>l.kind!=='story'&&['error','failed','partial','unknown'].includes(l.status)).map(l=>l.postId)).size;$('post-count').textContent=state.posts.length;
  const query=$('search').value.toLocaleLowerCase('vi'),filter=$('state-filter').value;const byPost=new Map();
  for(const job of state.bot?.jobs||[]){
   if(byPost.get(job.postId)?.state!=='success')byPost.set(job.postId,job);
@@ -130,12 +137,42 @@ function render(){renderSources();renderCSVProgress();$('ai-status').textContent
   else if(job && ['partial','unknown'].includes(job.state))actions.append(button('Tự tìm lại link',async()=>{await request('bot-find-link',{jobId:job.id});await load();}));
  }else {const latest=[...(state.bot?.jobs||[])].reverse().find(j=>j.postId===p.id);
  if(latest?.state==='queued')actions.append(button('Hủy lịch',async()=>{await request('bot-cancel',{jobId:latest.id});await load();}));
- actions.append(button(latest?.state==='queued'?'Dừng & sửa caption':'Sửa caption',async()=>{if(latest?.state==='queued'){await request('bot-pause');await load();}await openPost(p.id);}),cardControls(p),button('Xóa',async()=>{if(confirm('Xóa bài khỏi extension? Tài liệu Docs không thay đổi.')){await request('delete-post',{id:p.id});await load();}}));}card.append(actions);$('posts').append(card);}tickCountdowns();
+ actions.append(button(latest?.state==='queued'?'Dừng & sửa caption':'Sửa caption',async()=>{if(latest?.state==='queued'){await request('bot-pause');await load();}await openPost(p.id);}),...(p.sourceKind==='share'?[button(p.sharedOriginalUnavailable?'Bài gốc không khả dụng':'Mở bài gốc để chia sẻ',async()=>{
+  if(p.sharedOriginalUnavailable)throw Error('Facebook không hiển thị bài gốc. Caption và bình luận của lượt chia sẻ vẫn được lưu.');
+  if(!p.sharedOriginalUrl)throw Error('Chưa có link bài gốc. Quét lại lượt chia sẻ.');
+  await chrome.tabs.create({url:fbUrl(p.sharedOriginalUrl.replace(/^https:\/\/facebook\.com\//,'https://www.facebook.com/'))});
+ }),...(p.text?[button('Sao chép caption chia sẻ',async()=>{
+  await navigator.clipboard.writeText(p.text);
+  toast('Đã sao chép caption của lượt chia sẻ.');
+ })]:[]),...(captionIssue(p)?[]:[cardControls(p)])]:[cardControls(p)]),button('Xóa',async()=>{if(confirm('Xóa bài khỏi extension? Tài liệu Docs không thay đổi.')){await request('delete-post',{id:p.id});await load();}}));}card.append(actions);$('posts').append(card);}tickCountdowns();
  $('history').replaceChildren();const shownLogs=visibleLogs();if(!shownLogs.length){const tr=make('tr'),td=make('td',state.logs.length?'Không có dòng lịch sử nào khớp bộ lọc này.':'Chưa có lịch sử. Hoạt động sẽ được ghi khi xử lý hoặc chuẩn bị bài.');td.colSpan=5;tr.append(td);$('history').append(tr);}
  for(const l of shownLogs){const tr=make('tr'),status=make('td'),link=make('td');status.append(make('span',labels[l.status]||l.status,'badge '+l.status));if(safeUrl(l.url)){const a=make('a','Mở bài ↗');a.href=l.url;a.target='_blank';a.rel='noopener noreferrer';link.append(a);}else link.textContent='—';tr.append(make('td',vietnamTime(l.at)),make('td',l.title),status,make('td',logMessage(l)),link);$('history').append(tr);}
 }
-for(const name of ['scenario','friends','comments'])on('tab-'+name,()=>{for(const n of ['scenario','friends','comments']){$(n).hidden=n!==name;$('tab-'+n).classList.toggle('active',n===name);$('tab-'+n).setAttribute('aria-selected',String(n===name));}});
+for(const name of ['scenario','friends','comments','stories','research'])on('tab-'+name,()=>{for(const n of ['scenario','friends','comments','stories','research']){$(n).hidden=n!==name;$('tab-'+n).classList.toggle('active',n===name);$('tab-'+n).setAttribute('aria-selected',String(n===name));}});
+const researchFrame=$('research-frame');
+$('tab-research').addEventListener('click',()=>{
+ if(!researchFrame.hasAttribute('src'))researchFrame.src=chrome.runtime.getURL('post-research/app.html');
+});
+window.addEventListener('message',async event=>{
+ if(event.origin!==location.origin||event.source!==researchFrame.contentWindow||event.data?.type!=='research-import')return;
+ const reply=payload=>event.source.postMessage({type:'research-import-result',...payload},location.origin);
+ try{
+  const articles=event.data.articles||[],stories=(event.data.stories||[]).filter(x=>typeof x==='string').slice(0,200);
+  if(!Array.isArray(articles)||articles.length>500||(!articles.length&&!stories.length))throw Error('Chọn từ 1 đến 500 bài, hoặc có story.');
+  // 3.8.9-album: Post Research gửi album kèm {title, description}; bài nhận post.album để runner tạo album thay vì đăng bài.
+  const posts=articles.flatMap(({url,blocks,album})=>splitPosts(blocks,{key:'research:'+fbUrl(url),url:fbUrl(url)}).map(p=>album&&typeof album.title==='string'?{...p,album:{title:album.title.slice(0,200),description:String(album.description||'').slice(0,5000)},title:'Album: '+album.title.slice(0,200)}:p));
+  const result=posts.length?await request('merge',{posts}):{added:0,skipped:0};
+  // 0.2.30: story từ Post Research vào thẳng danh sách Story (dòng desk.story/1).
+  if(stories.length){const added=await request('story-add',{items:stories.map(link=>({link}))});result.stories=added.length;}
+  await load();
+  reply({ok:true,result});
+  $(posts.length?'tab-scenario':'tab-stories').click();
+  toast('Đã thêm '+result.added+' bản nháp · '+result.skipped+' bài đã có'+(result.stories!=null?' · '+result.stories+' story':'')+'.');
+ }catch(error){reply({ok:false,error:error.message});}
+});
 on('add-source',async()=>{const sources=sourceValues();sources.push({id:crypto.randomUUID(),url:'',note:''});await request('sources',{sources});sourceDirty=false;await load();});on('save-sources',saveSources);
+on('read-word',()=>$('word-file').click());
+$('word-file').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{$('source-progress').textContent='Đang mở file Word '+f.name+'…';const key='word-'+f.name.replace(/[^\w.-]+/g,'_').slice(0,80)+'-'+f.size;const {html,images}=await docxToHtml(await f.arrayBuffer(),key,t=>$('source-progress').textContent=t);const source={id:key,tab:'',key,url:'https://docs.google.com/document/d/'+key+'/edit',ownerName:''};await readSource({html,source});await load();toast('Đã đọc file Word: '+images+' ảnh cỡ gốc.');}catch(err){toast('Không đọc được file Word: '+err.message);}});
 on('read-all',async()=>{await saveSources();let failed=0;for(const s of state.sources){try{await readSource(s);}catch{failed++;}}await load();toast(failed?`${failed} nguồn chưa đọc được. Mở nguồn tương ứng để kiểm tra quyền xem.`:'Đã đọc xong các nguồn.');});
 $('search').addEventListener('input',render);$('state-filter').addEventListener('change',render);$('history-filter').addEventListener('change',render);
 function download(data,name,type){const url=URL.createObjectURL(new Blob([data],{type}));const a=make('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
@@ -172,6 +209,7 @@ document.querySelectorAll('input[name="mode"]').forEach(e=>e.addEventListener('c
 on('settings-open',async()=>{await load();document.querySelector(`input[name="mode"][value="${state.settings.mode||'manual'}"]`).checked=true;$('api-protocol').value=state.settings.apiProtocol||'gemini';$('api-base-url').value=state.settings.apiBaseUrl||apiDefaults[$('api-protocol').value];$('api-json-mode').checked=Boolean(state.settings.apiJsonMode);$('model').value=state.settings.model||'';$('api-key').value='';$('api-key').type='password';$('show-key').textContent='Hiện';$('target').value=state.settings.target||'https://www.facebook.com/';$('remember-key').checked=state.rememberKey;$('key-state').textContent=state.keyConfigured?'Đã có key. Để trống để giữ key hiện tại.':'Chưa có API key.';modes();$('settings-dialog').showModal();});
 on('settings-close',()=>$('settings-dialog').close());$('settings-dialog').addEventListener('close',()=>{$('api-key').value='';});
 on('show-key',()=>{const show=$('api-key').type==='password';$('api-key').type=show?'text':'password';$('show-key').textContent=show?'Ẩn':'Hiện';});
+on('clear-posts',async()=>{if(!confirm('Xóa TẤT CẢ bài khỏi extension? Tài liệu Docs không thay đổi. Bài đang có lượt bot chạy sẽ được giữ lại.'))return;const r=await request('clear-posts');await load();alert('Đã xóa '+r.removed+' bài'+(r.kept?', giữ lại '+r.kept+' bài đang chạy bot':'')+(r.cancelled?', hủy '+r.cancelled+' lượt đăng đang chờ.':'.'));});
 on('remove-key',async()=>{await request('remove-key');$('api-key').value='';$('key-state').textContent='Đã xóa API key.';await load();});
 async function connection(fn){$('connection-result').textContent='Đang kết nối…';try{const result=await fn();$('connection-result').textContent=result;return result;}catch(e){$('connection-result').textContent=e.message;throw e;}}
 on('load-models',()=>connection(async()=>{await allowAPI();const models=await request('models',{settings:apiSettings(),key:$('api-key').value.trim()});$('model-options').replaceChildren();models.forEach(m=>{const o=make('option');o.value=m.id;o.label=m.name;$('model-options').append(o);});if(!$('model').value&&models.length)$('model').value=(models.find(m=>m.id.includes('flash'))||models[0]).id;return `Đã lấy ${models.length} model hỗ trợ tạo nội dung.`;}));
@@ -240,42 +278,45 @@ async function enqueue(ids,minutes,resetUnsent=false){
   if(!ids.length)throw Error('Chưa xếp lịch được bài nào vì lỗi AI: '+(aiErrors[0]||'không rõ')+' Muốn đăng nguyên văn không cần AI: xóa ô Chú thích thêm của nguồn rồi bấm lại.');
   scheduleProgress('Đang xác minh nick và đọc lịch cho '+ids.length+' bài…');
   const plan=await request('bot-plan',{ids});
-  const jobs=await request('bot-enqueue',{ids,planId:plan.id,intervalMinutes:minutes,resetUnsent});
+  const {startAt}=dial.value();const jobs=await request('bot-enqueue',{ids,planId:plan.id,intervalMinutes:minutes,startAt:startAt?new Date(startAt).toISOString():'',jitterSeconds:dial.value().jitterSeconds,resetUnsent});
   for(const job of jobs)cardTimes.delete(job.postId);
   await load();
-  const msg='Đã xếp lịch '+jobs.length+' bài cho '+plan.actor.name+' · Khoảng cách mặc định '+minutes+' phút.'+(skipped?' Bỏ qua '+skipped+' bài chưa đủ điều kiện.':'')+(needAI.size?' '+needAI.size+' bài chưa xếp vì lỗi AI ('+(aiErrors[0]||'')+'). Bấm Sắp lịch tự động lần nữa để xếp nốt.':'');
+  const msg='Đã xếp lịch '+jobs.length+' bài cho '+plan.actor.name+' · Bắt đầu '+(dial.value().startAt?new Date(dial.value().startAt).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'}):'ngay')+', mỗi bài cách '+formatGap(minutes)+'.'+(skipped?' Bỏ qua '+skipped+' bài chưa đủ điều kiện.':'')+(needAI.size?' '+needAI.size+' bài chưa xếp vì lỗi AI ('+(aiErrors[0]||'')+'). Bấm Sắp lịch tự động lần nữa để xếp nốt.':'');
   scheduleProgress(msg);toast(msg);
  }finally{busy=false;}
 }
 let frequencyReady=false;
-function setFrequency(value){
- const options=[...$('frequency').options].map(option=>option.value);
- $('frequency').value=options.includes(String(value))?String(value):'custom';
- $('interval').value=value;
- $('custom-frequency').hidden=$('frequency').value!=='custom';
-}
-$('frequency').addEventListener('change',()=>{$('custom-frequency').hidden=$('frequency').value!=='custom';});
+// 3.8.7: đồng hồ xoay thay cho danh sách 3/5/10 phút. Quay để chọn giờ bắt đầu và khoảng cách giữa các bài.
+const dial=createScheduleDial($('schedule-dial'),{minutes:DEFAULT_INTERVAL_MINUTES});
+function schedulableIds(){return (state?.posts||[]).filter(p=>{
+  const job=state.bot?.jobs.find(j=>j.postId===p.id&&!['failed','cancelled'].includes(j.state));
+  return job?job.state==='queued'&&!['manual','explicit'].includes(job.scheduleMode):['draft','prepared'].includes(p.state);
+ }).map(p=>p.id);}
 on('reset-unsent',async()=>{
  await load();
  const jobs=state.bot?.jobs||[];
  const ids=state.posts.filter(p=>resetCandidate(p,jobs)&&(['error','failed'].includes(p.state)||p.captionPartial&&p.media?.length)).map(p=>p.id);
  if(!ids.length){scheduleProgress('Không có bài lỗi trước khi gửi hoặc bài có media bị chặn do caption rút gọn.');return;}
- const minutes=Number($('frequency').value==='custom'?$('interval').value:$('frequency').value);
+ const minutes=dial.value().minutes;
  if(!Number.isSafeInteger(minutes)||minutes<1)throw Error('Khoảng cách đăng không hợp lệ.');
  await enqueue(ids,minutes,true);
 });
+for(const id of ['sch-posts','sch-stories','sch-story-gap']){const el=$(id);if(!el)continue;const v=localStorage.getItem(id);if(v!==null){if(el.type==='checkbox')el.checked=v==='1';else el.value=v;}el.addEventListener('change',()=>localStorage.setItem(id,el.type==='checkbox'?(el.checked?'1':'0'):el.value));}
+// 0.2.30 (3.8.8): tích Bài viết / Story. Story: mọi tin chưa đăng, chưa chờ, đăng từ bây giờ, cách nhau theo số phút ở ô Story.
+async function scheduleStories(){const view=await request('story-list');const busy=new Set(view.jobs.filter(j=>!j.dryRun&&['queued','running','verifying','success','unknown','partial'].includes(j.state)).map(j=>j.postId));const ids=view.stories.filter(s=>!busy.has(s.id)).map(s=>s.id);if(!ids.length)return 0;const gap=Math.max(1,Math.min(1440,Number($('sch-story-gap').value)||30));const jobs=await request('bot-story-schedule',{ids,mode:'now',intervalMinutes:gap,jitterSeconds:60});return jobs.length;}
 on('auto-schedule',async()=>{
+ const doPosts=$('sch-posts')?.checked!==false,doStories=!!$('sch-stories')?.checked;
+ if(!doPosts&&!doStories){scheduleProgress('Tích ít nhất Bài viết hoặc Story.');return;}
+ let storyNote='';if(doStories){try{const n=await scheduleStories();storyNote=n?'Đã xếp '+n+' story, tin đầu đăng ngay.':'Không có story mới để xếp.';}catch(e){storyNote='Story: '+e.message;}if(!doPosts){scheduleProgress(storyNote);toast(storyNote);return;}}
  try{scheduleProgress('Đang kiểm tra các bài cần xếp lịch…');
- const minutes=Number($('frequency').value==='custom'?$('interval').value:$('frequency').value);
- if(!Number.isSafeInteger(minutes)||minutes<1)throw Error('Nhập khoảng cách bằng số phút nguyên lớn hơn 0.');
- const ids=state.posts.filter(p=>{
-  const job=state.bot?.jobs.find(j=>j.postId===p.id&&!['failed','cancelled'].includes(j.state));
-  return job?job.state==='queued'&&!['manual','explicit'].includes(job.scheduleMode):['draft','prepared'].includes(p.state);
- }).map(p=>p.id);
+ const minutes=dial.value().minutes;
+ if(!Number.isSafeInteger(minutes)||minutes<1)throw Error('Quay đồng hồ để chọn khoảng cách lớn hơn 0 phút.');
+ const ids=schedulableIds();
  if(ids.length)await enqueue(ids,minutes);
  else if(state.bot?.jobs.some(j=>j.state==='queued')){await request('bot-start');await load();scheduleProgress('Đã bật lại hàng chờ; giữ nguyên lịch đặt tay và lịch theo kịch bản.');}
  else throw Error('Không có bài chờ sắp lịch.');
- }catch(e){scheduleProgress('Sắp lịch: '+e.message);throw e;}
+ if(storyNote)toast(storyNote);
+ }catch(e){scheduleProgress('Sắp lịch: '+e.message+(storyNote?' · '+storyNote:''));if(storyNote&&!/Story:/.test(storyNote))return;throw e;}
 });
 on('resume-all',async()=>{await request('bot-start');await load();toast('Đã tiếp tục các bài còn chờ theo lịch hiện có.');});
 on('bot-pause',async()=>{await request('bot-pause');await load();});

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FB Desk Hub</title>
+<style>
+:root{--bg:#f4f4f2;--card:#fff;--text:#1f1f1e;--muted:#6b6b68;--line:#e6e6e3;--hover:#f6f6f4;
+ --ok:#2f8a4a;--ok-bg:#e8f4ec;--warn:#8a5a00;--warn-bg:#fdf1d8;--warn-dot:#e0a11b;--danger:#b42d2d;--danger-bg:#fbe9e9;--off:#9a9a96;--off-bg:#efefed}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1e;--text:#ededeb;--muted:#a3a3a0;--line:#2e2e2c;--hover:#262625;
+ --ok:#6fcf8a;--ok-bg:#1d3324;--warn:#f0c46a;--warn-bg:#3a2e14;--danger:#f08b8b;--danger-bg:#3d1d1d;--off:#7a7a77;--off-bg:#2a2a29}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:820px;margin:28px auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px}
+.title{font-weight:600}.sub{color:var(--muted);font-size:13px}
+button{font:inherit;font-size:13px;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{background:var(--hover)}
+.alert{margin:0 18px 12px;padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn);font-size:13px}
+.row{display:grid;grid-template-columns:14px minmax(0,1fr) 190px 130px;gap:12px;align-items:center;padding:12px 18px;border-top:1px solid var(--line);cursor:pointer}
+.row:hover{background:var(--hover)}
+.dot{width:10px;height:10px;border-radius:50%}
+.pill{justify-self:end;font-size:12px;padding:3px 10px;border-radius:8px;white-space:nowrap}
+.t-ok .dot{background:var(--ok)}.t-ok .pill{background:var(--ok-bg);color:var(--ok)}
+.t-warn .dot{background:var(--warn-dot)}.t-warn .pill{background:var(--warn-bg);color:var(--warn)}
+.t-danger .dot{background:var(--danger)}.t-danger .pill{background:var(--danger-bg);color:var(--danger)}
+.t-off .dot{background:var(--off)}.t-off .pill{background:var(--off-bg);color:var(--muted)}
+.next{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.detail{padding:4px 18px 16px 44px;font-size:13px;color:var(--muted);border-top:1px dashed var(--line)}
+.detail p{margin:6px 0}.detail .task{color:var(--text)}
+.detail ul{margin:6px 0;padding-left:18px}.detail a{color:inherit}
+footer{display:flex;justify-content:space-between;padding:10px 18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.empty{padding:28px 18px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line)}
+.old{color:var(--danger)}
+</style>
+</head>
+<body>
+<main>
+ <div class="card">
+  <header><div><span class="title">FB Desk</span> <span class="sub" id="count"></span></div><span class="sub" id="seen"></span></header>
+  <div class="alert" id="alert" hidden></div>
+  <div id="list"></div>
+  <footer><span id="today"></span><a href="#" id="toggle-metrics" style="color:inherit">Số liệu ›</a></footer>
+ </div>
+ <div class="card" id="metrics" style="margin-top:16px;padding:14px 18px" hidden></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const open=new Set();
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+const time=iso=>iso?new Date(iso).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',timeZone:'Asia/Ho_Chi_Minh'}):'';
+const STATE={success:'Đã đăng',failed:'Lỗi',partial:'Cần xác nhận',unknown:'Cần xác nhận',cancelled:'Đã hủy'};
+function render(o){
+ $('count').textContent='· '+o.profiles.length+' nick';
+ $('seen').textContent='Cập nhật '+new Date(o.now).toLocaleTimeString('vi-VN');
+ const a=$('alert');a.hidden=!o.alerts.length;a.textContent=o.alerts.length+' nick cần bạn xem: '+o.alerts.map(x=>x.name+' ('+x.text+')').join(' · ');
+ $('today').textContent='Hôm nay: '+o.today.posts+' bài · '+o.today.stories+' story · '+o.today.failed+' lỗi';
+ const list=$('list');list.replaceChildren();
+ if(!o.profiles.length){list.append(el('div','Chưa có profile nào báo về. Mở một profile có FB Desk (bản có Hub), chờ khoảng 1 phút.','empty'));return;}
+ for(const p of o.profiles){
+  const row=el('div',null,'row t-'+p.tone);
+  const who=el('div');who.append(el('div',p.label||p.name),el('div',(p.label?p.name+' · ':'')+'FB Desk '+p.version,'sub'+(p.outdated?' old':'')));
+  row.append(el('span',null,'dot'),who,el('span',p.next,'next'),el('span',p.status,'pill'));
+  const d=el('div',null,'detail');d.hidden=!open.has(p.installId);
+  for(const t of p.tasks)d.append(el('p',t,'task'));
+  d.append(el('p','Hôm nay: '+p.today.posts+' bài đã đăng, '+p.today.stories+' story, '+p.today.failed+' lỗi.'));
+  if(p.recent.length){const ul=el('ul');for(const j of p.recent){const li=el('li');li.append(el('span',time(j.finishedAt)+' · '+(j.kind==='story'?'Story':'Bài')+' · '+(STATE[j.state]||j.state)+' · '+(j.title||'')));if(j.url&&/^https:\/\/(www\.)?facebook\.com\//.test(j.url)){li.append(' ');const a=el('a','mở');a.href=j.url;a.target='_blank';a.rel='noopener';li.append(a);}if(j.state==='failed'&&j.error)li.append(el('div',(j.errorLabel?j.errorLabel+': ':'')+j.error));ul.append(li);}d.append(ul);}
+  const name=el('button','Đặt tên hiển thị');name.onclick=async e=>{e.stopPropagation();const v=prompt('Tên hiển thị cho profile này (ví dụ: GPM Nhàn 1)',p.label);if(v==null)return;await fetch('/v1/profile/'+p.installId+'/label',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:v})});load();};
+  d.append(name);
+  row.onclick=()=>{open.has(p.installId)?open.delete(p.installId):open.add(p.installId);d.hidden=!d.hidden;};
+  list.append(row,d);
+ }
+}
+async function load(){try{render(await (await fetch('/v1/overview')).json());}catch{ $('seen').textContent='Không đọc được dữ liệu Hub.';}}
+$('toggle-metrics').onclick=async e=>{e.preventDefault();const box=$('metrics');if(!box.hidden){box.hidden=true;return;}
+ const m=await (await fetch('/v1/metrics?days=14')).json();const days={};
+ for(const r of m.rows){const x=days[r.day]??={ok:0,fail:0,check:0,secs:[],};if(r.state==='success'){x.ok+=r.n;if(r.secs)x.secs.push(r.secs);}else if(r.state==='failed')x.fail+=r.n;else x.check+=r.n;}
+ const t=el('table');const h=el('tr');for(const c of['Ngày','Đã đăng','Lỗi','Cần xác nhận','Tỉ lệ thành công','Thời gian TB'])h.append(el('th',c));t.append(h);
+ for(const [day,x] of Object.entries(days)){const all=x.ok+x.fail+x.check,tr=el('tr');const avg=x.secs.length?Math.round(x.secs.reduce((a,b)=>a+b,0)/x.secs.length):0;
+  for(const c of[day,x.ok,x.fail,x.check,all?Math.round(x.ok/all*100)+'%':'-',avg?Math.round(avg/60)+' phút':'-'])tr.append(el('td',String(c)));t.append(tr);}
+ box.replaceChildren(el('div','Số liệu 14 ngày (tất cả nick)','title'),t);if(!m.rows.length)box.append(el('p','Chưa có lượt nào kết thúc.','sub'));box.hidden=false;};
+load();setInterval(load,10000);
+</script>
+</body>
+</html>

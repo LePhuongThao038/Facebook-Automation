@@ -1,3 +1,5 @@
+import {initHubReport} from './hub-report.js';
+import {CLAIM_LEAD_MS} from './posting-plan.js';
 import {apiConfig,keyMatches} from './ai-provider.js';
 import {audienceService} from './audience-service.js';
 import {commentReviewService} from './comment-review-service.js';
@@ -14,6 +16,9 @@ import {sourceChanges} from './source-changes.js';
 import {refreshSourceMedia} from './source-media.js';
 import {isNewSource,replacePendingPosts} from './replace-pending.js';
 import {facebookBot} from './facebook-bot.js';
+import {getStoryFile,deleteStoryFile} from './story-files.js';
+import {getDocxImage,docxImageId} from './docx-source.js';
+import {storyMediaType,storyFromLink,validStory,STORY_IMAGE_MB,STORY_VIDEO_MB} from './story-model.js';
 import {waitFacebookTab} from './tab-ready.js';
 import {applyCaptionNames} from './caption-name-filter.js';
 import {docsSource,DEFAULT_SOURCE,fbUrl,safeUrl,parseTime,fillMissingContent,cleanCaption,setManualCaption} from './scenario.js';
@@ -42,8 +47,8 @@ async function captionNames(d){const {deskPersonas}=await chrome.storage.local.g
 async function db(){const d=(await chrome.storage.local.get('deskV2')).deskV2||defaults();for(const j of d.bot?.jobs||[])if(['queued','running'].includes(j.state))j.audience='public';for(const p of d.posts)if(['draft','error','scheduled','queued'].includes(p.state)){fillMissingContent(p);cleanCaption(p);fillMissingContent(p);}await captionNames(d);return d;}
 async function write(d){await captionNames(d);for(const p of d.posts)if(['draft','error','scheduled','queued'].includes(p.state)){fillMissingContent(p);cleanCaption(p);fillMissingContent(p);}if(d.bot&&!d.bot.enabled)for(const j of d.bot.jobs.filter(j=>j.state==='queued')){const p=d.posts.find(p=>p.id===j.postId);if(p&&p.state!=='success'){j.post=structuredClone(p);j.expectedMedia=p.media.map(m=>m.type);p.state='queued';}}await chrome.storage.local.set({deskV2:d,deskBotSummary:botSummary(d)});}
 // 3.8.6: tóm tắt nhỏ để runner hỏi việc mỗi 2 giây mà không phải đọc + làm sạch toàn bộ dữ liệu (nguyên nhân lag).
-function botSummary(d){const b=d.bot||{};const jobs=b.jobs||[];const active=jobs.some(j=>['running','verifying'].includes(j.state));const due=jobs.filter(j=>j.state==='queued').map(j=>Date.parse(j.dueAt)).filter(Number.isFinite);return {enabled:Boolean(b.enabled),active,nextDue:due.length?Math.min(...due):null,at:Date.now()};}
-function event(d,p,status,message,url=''){d.logs.unshift({id:crypto.randomUUID(),at:new Date().toISOString(),postId:p?.id||'',title:p?.title||'Hệ thống',status,message,url});d.logs=d.logs.slice(0,2000);}
+function botSummary(d){const b=d.bot||{};const jobs=b.jobs||[];const active=jobs.some(j=>['running','verifying'].includes(j.state));const due=jobs.filter(j=>j.state==='queued').map(j=>Date.parse(j.dueAt)).filter(Number.isFinite);return {enabled:Boolean(b.enabled)||(!b.storiesPaused&&jobs.some(j=>j.kind==='story'&&j.state==='queued')),active,nextDue:due.length?Math.min(...due):null,at:Date.now()};}
+function event(d,p,status,message,url=''){d.logs.unshift({id:crypto.randomUUID(),at:new Date().toISOString(),postId:p?.id||'',title:p?.title||'Hệ thống',status,message,url,...(p?.storyKind?{kind:'story'}:{})});d.logs=d.logs.slice(0,2000);}
 function assertEditable(d,id){if(d.posts.some(p=>p.id===id&&p.state==='success')||d.bot?.jobs.some(j=>j.postId===id&&j.state==='success'))throw Error('Bài đã đăng, không thể đăng lại.');if(d.bot?.jobs.some(j=>j.postId===id&&!['success','failed','cancelled'].includes(j.state)&&!(j.state==='queued'&&!d.bot.enabled)))throw Error('Bài đang có lượt bot hoặc cần đối soát. Hủy lượt chưa chạy hoặc đối soát trước.');}
 const automation=createAutomation({db,write,lock,event,mediaFile,mediaChunk:transferChunk,mediaRelease:releaseTransfers,chooseAI:async(kind,target,options,settings)=>chooseFacebookOption(kind,target,options,settings,await key(settings)),planAI:async(input,settings)=>planWithAI(input,settings,await key(settings))});
 async function key(settings){
@@ -58,7 +63,9 @@ async function saveAPIKey(value,settings,remember){
  if(remember)await chrome.storage.local.set({apiKey:value,apiKeyBinding});else await chrome.storage.local.remove(['apiKey','apiKeyBinding']);
 }
 async function openDesk(){const url=chrome.runtime.getURL('dashboard.html');const tabs=await chrome.tabs.query({url});if(tabs.length){await chrome.tabs.update(tabs[0].id,{active:true});await chrome.windows.update(tabs[0].windowId,{focused:true});}else await chrome.tabs.create({url});}
-chrome.action.onClicked.addListener(openDesk);chrome.notifications.onClicked.addListener(()=>openDesk());
+// 3.8.7: dùng cùng dashboard.html để giữ nguyên nguồn gửi lệnh và dữ liệu.
+chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}).catch(console.error);
+chrome.notifications.onClicked.addListener(()=>openDesk());
 async function remind(){await lock(async()=>{const d=await db();let changed=false;for(const p of d.posts){if(p.state==='scheduled'&&p.schedule&&Date.parse(p.schedule)<=Date.now()&&!p.reminded){try{await chrome.notifications.create('desk-'+p.id,{type:'basic',iconUrl:'icon.png',title:'Đến lịch chuẩn bị đăng',message:p.title.slice(0,150)});p.reminded=true;event(d,p,'due','Đã nhắc đến lịch. Chưa đăng lên Facebook.');changed=true;}catch{}}}if(changed)await write(d);});}
 // Apply locally verified permalinks on upgrade through the same serialized storage writer.
 async function restoreVerifiedLinks(){
@@ -81,7 +88,7 @@ async function restoreVerifiedLinks(){
 }
 async function init(){await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});await chrome.storage.session.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});await lock(async()=>{const saved=await chrome.storage.local.get(['deskV2','posts']);if(!saved.deskV2){const d=defaults();d.posts=(saved.posts||[]).map(p=>({id:'legacy:'+p.id,sourceKey:'legacy',title:p.title||'Bản nháp cũ',text:p.text,blocks:[{runs:[{text:p.text}]}],media:[],notes:[],comments:[],location:'',feeling:'',withPeople:'',time:p.schedule||'',timing:parseTime(p.schedule||''),state:'draft'}));await write(d);}});await chrome.alarms.create('desk-reminders',{periodInMinutes:1});void friendDesk.tick().catch(console.error);await restoreVerifiedLinks();await remind();if(await allowed())await automation.heartbeat();}
 chrome.alarms.get('desk-reminders').then(a=>a||chrome.alarms.create('desk-reminders',{periodInMinutes:1})).catch(console.error);
-chrome.runtime.onInstalled.addListener(()=>init().catch(console.error));chrome.runtime.onStartup.addListener(()=>init().catch(console.error));chrome.alarms.onAlarm.addListener(a=>{if(a.name==='desk-reminders'){friendDesk.tick().catch(console.error);remind().catch(console.error);allowed().then(on=>on&&automation.heartbeat()).catch(console.error);}});
+chrome.runtime.onInstalled.addListener(()=>init().catch(console.error));chrome.runtime.onStartup.addListener(()=>init().catch(console.error));chrome.alarms.onAlarm.addListener(a=>{if(a.name==='desk-reminders'){friendDesk.tick().catch(console.error);allowed().then(on=>on&&friendDesk.handle({type:'friends-pool-poll'})).catch(console.error);remind().catch(console.error);allowed().then(on=>on&&automation.heartbeat()).catch(console.error);}});
 // 3.8.6.3: yt-dlp không đọc được link BÀI VIẾT (/posts/, permalink.php, pfbid…) khi không đăng nhập
 // ("Cannot parse data"). Đọc trang bài bằng phiên Facebook của chính profile này, lấy mã video,
 // rồi gửi Media Bridge dạng watch/?v=<mã> (yt-dlp đọc được). Không tìm thấy thì giữ link gốc.
@@ -104,11 +111,23 @@ async function resolveVideoSource(sourceUrl,signal){
  }catch{return sourceUrl;}
 }
 async function mediaFile(m,index,{signal,owner='manual'}={}){
+ // 3.8.7-story: tệp người dùng chọn từ máy cho Story (IndexedDB riêng), không tải qua mạng.
+ if(m?.storyFileId){
+  const rec=await getStoryFile(m.storyFileId);if(!rec?.blob)throw Error('Tệp của tin không còn trên máy. Xóa tin này và thêm lại tệp.');
+  const type=rec.blob.type||rec.type,kind=storyMediaType(type);if(kind!==m.type)throw Error('Tệp của tin không đúng loại '+m.type+'.');
+  const limit=kind==='video'?STORY_VIDEO_MB:STORY_IMAGE_MB;if(rec.blob.size>limit*1024*1024)throw Error('Tệp của tin vượt '+limit+' MB.');
+  const extension=({'video/quicktime':'mov','image/jpeg':'jpg','video/x-m4v':'m4v'})[type]||type.split('/')[1];
+  return storeTransfer(rec.blob,{type,name:'story-'+(index+1)+'.'+extension},owner);
+ }
+ // 3.8.9-docx: ảnh gốc lấy từ file Word, đã cất trong IndexedDB lúc đọc nguồn.
+ {const id=docxImageId(m?.url);if(id){const rec=await getDocxImage(id);if(!rec?.blob)throw Error('Ảnh '+(index+1)+' của file Word không còn trên máy. Đọc lại nguồn Word.');return storeTransfer(rec.blob,{type:rec.type,name:'anh-'+(index+1)+'.'+(rec.type.split('/')[1]==='jpeg'?'jpg':rec.type.split('/')[1])},owner);}}
  let url;try{url=mediaFetchUrl(m?.url);}catch(e){throw Error('Tệp '+(index+1)+': '+e.message);}if(!url)throw Error('Media không có liên kết HTTPS hợp lệ.');
  let r;
  if(m.manifest){
   if(m.manifest.schema!=='desk.media/1'||!['video','reel'].includes(m.manifest.kind))throw Error('Media JSON không hợp lệ.');
   const manifest={...m.manifest,sourceUrl:await resolveVideoSource(m.manifest.sourceUrl,signal)};
+  // 3.8.7: vẫn là link BÀI VIẾT (bài nhiều media, không tìm được mã video duy nhất): dừng trước khi gọi Media Bridge.
+  if(/\/posts\/|\/permalink\.php|\/story\.php|\/share\/p\//.test(new URL(manifest.sourceUrl).pathname+'/'))throw Error('Tệp '+(index+1)+': Media nguồn ghi link BÀI VIẾT thay vì link của chính video, nên không dựng được MP4. Quét lại bài bằng Post Research mới (ghi link riêng của từng video) rồi đọc lại nguồn.');
   /* [3.6.2-video] begin */await guardVideoSize(manifest,{signal});/* [3.6.2-video] end */
   try{for(let attempt=0;attempt<300;attempt++){
    r=await fetch('http://127.0.0.1:47833/prepare',{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json'},body:JSON.stringify({schema:manifest.schema,kind:manifest.kind,sourceUrl:manifest.sourceUrl}),signal:signal||AbortSignal.timeout(900000)});
@@ -137,6 +156,7 @@ async function handle(msg,sender){
   if(msg.type==='autosave-context'){const title=String(msg.title||'').slice(0,200);const old=(await chrome.storage.local.get('deskAutosaveContext')).deskAutosaveContext;if(old?.title!==title)await chrome.storage.local.set({deskAutosaveContext:{title}});return true;}
   if(msg.type==='autosave-flush'){await chrome.storage.local.set({deskAutosaveDirty:crypto.randomUUID()});await csvAutosave.flush();await csvAutosave.flush();const saved=await chrome.storage.local.get(['deskAutosaveStatus','deskAutosaveDirty']);return {...saved.deskAutosaveStatus,pending:Boolean(saved.deskAutosaveDirty)};}
   if(msg.type==='autosave-download')return exportProgressV3(await db());
+  if(msg.type==='autosave-set'){const result=await chrome.runtime.sendNativeMessage('com.facebookdesk.media',{action:'autosave-set',path:String(msg.path||'').slice(0,400)});if(!result?.ok)throw Error(result?.error||'Không đổi được thư mục tự lưu.');await chrome.storage.local.set({deskAutosaveDirty:crypto.randomUUID()});return result;}
   if(msg.type==='autosave-folder'||msg.type==='autosave-location'){const result=await chrome.runtime.sendNativeMessage('com.facebookdesk.media',{action:msg.type==='autosave-folder'?'autosave-open':'autosave-info'});if(!result?.ok)throw Error(result?.error||'Không mở được thư mục tự lưu.');return result;}
   throw Error('Tác vụ tự lưu không hợp lệ.');
  }
@@ -144,7 +164,7 @@ async function handle(msg,sender){
   if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL('dashboard.html'))throw Error('Chỉ khởi động video từ bảng điều khiển.');
   let response;
   try{response=await chrome.runtime.sendNativeMessage('com.facebookdesk.media',{action:'start'});}
-  catch(error){throw Error('Chưa cài hoặc chưa ghép bộ nối Start Video. Chạy Install-Start-Video.cmd trong thư mục FB Desk một lần, dán ID đang hiện trong cài đặt, rồi tải lại extension. '+error.message);}
+  catch(error){throw Error('Chrome chưa mở được bộ nối Windows. Chạy cập nhật tại chỗ trên máy đang dùng để đăng ký hoặc sửa bộ nối cho ID '+chrome.runtime.id+'. Chi tiết: '+error.message);}
   if(!response?.ok)throw Error(response?.error||'Bộ nối video chưa phản hồi.');
   return response;
  }
@@ -165,7 +185,7 @@ async function handle(msg,sender){
   if(!rows.length)throw Error('CSV không có dòng lịch sử.');
   if(parsed.posts.length)d.sources=d.sources.filter(s=>s.url?.trim());
   if(d.bot?.jobs.some(j=>['running','verifying'].includes(j.state)))throw Error('Dừng bot và chờ lượt đang xử lý kết thúc trước khi nhập.');
-  for(const p of parsed.posts){const existing=d.posts.find(old=>old.id===p.id);if(!existing){cleanCaption(p);fillMissingContent(p);p.timing=parseTime(p.time);d.posts.push(p);}else{if(!String(existing.text||'').trim()&&p.text.trim()){existing.text=p.text;existing.blocks=structuredClone(p.blocks);}if(!existing.sourceCaption&&typeof p.sourceCaption==='string'){existing.sourceCaption=p.sourceCaption;existing.sourceCaptionState=p.sourceCaptionState;}if(!String(existing.text||'').trim()&&p.sourceCaptionState==='no_caption'){existing.sourceCaptionState='no_caption';existing.captionState='no_caption';existing.captionEvidence=p.captionEvidence;}}if(p.sourceUrl&&!d.sources.some(s=>s.url===p.sourceUrl))d.sources.push({id:crypto.randomUUID(),url:p.sourceUrl,note:''});}
+  for(const p of parsed.posts){const existing=d.posts.find(old=>old.id===p.id);if(!existing){cleanCaption(p);fillMissingContent(p);p.timing=parseTime(p.time);d.posts.push(p);}else{if(Array.isArray(p.commentDepths)&&JSON.stringify(existing.comments||[])===JSON.stringify(p.comments||[])&&JSON.stringify(existing.commentDepths||[])!==JSON.stringify(p.commentDepths))existing.commentDepths=p.commentDepths;if(!String(existing.text||'').trim()&&p.text.trim()){existing.text=p.text;existing.blocks=structuredClone(p.blocks);}if(!existing.sourceCaption&&typeof p.sourceCaption==='string'){existing.sourceCaption=p.sourceCaption;existing.sourceCaptionState=p.sourceCaptionState;}if(!String(existing.text||'').trim()&&p.sourceCaptionState==='no_caption'){existing.sourceCaptionState='no_caption';existing.captionState='no_caption';existing.captionEvidence=p.captionEvidence;}}if(p.sourceUrl&&!d.sources.some(s=>s.url===p.sourceUrl))d.sources.push({id:crypto.randomUUID(),url:p.sourceUrl,note:''});}
   const combined=combineProgressRows(d.csvProgressRows||[],rows);
   const result=restoreCSVProgress(d,combined);result.captionRepairs=parsed.repairedCaptions||0;d.csvProgressRows=combined;
   for(const p of d.posts.filter(p=>p.csvProgress&&p.state==='success')){
@@ -235,7 +255,7 @@ async function handle(msg,sender){
   });
  }
  const controlled=msg.type.startsWith('bot-')||msg.type.startsWith('runner-')||msg.type.startsWith('friends-')||['prepare','apply-source-update'].includes(msg.type);
- const bookkeeping=['bot-clicked','bot-receipt','runner-finish','runner-touch','friends-state','friends-names','friends-sync','friends-save-sheet','friends-stop','bot-stop','bot-cancel'];
+ const bookkeeping=['bot-clicked','bot-receipt','runner-finish','runner-touch','friends-state','friends-pool-status','friends-names','friends-sync','friends-save-sheet','friends-stop','bot-stop','bot-cancel'];
  if(controlled&&!bookkeeping.includes(msg.type)&&!(await allowed())){
   if(msg.type==='runner-claim')return null;
   throw Error('Tự động hóa đang tạm dừng. Xem trạng thái dưới logo.');
@@ -251,9 +271,45 @@ async function handle(msg,sender){
   const d=await db(),unresolved=(d.lastCSVImport?.entries||[]).filter(e=>e.published&&!e.matched);
   if(unresolved.length)throw Error('Còn '+unresolved.length+' bài CSV xác nhận đã đăng nhưng chưa ghép được. Mở Báo cáo lịch sử, chọn bài tương ứng trước khi tiếp tục để tránh đăng trùng.');
  }
- if(msg.type==='runner-claim'){const {deskBotSummary:s}=await chrome.storage.local.get('deskBotSummary');if(s&&(!s.enabled||s.active||s.nextDue===null||s.nextDue>Date.now()))return null;}
+ if(msg.type==='runner-claim'){const {deskBotSummary:s}=await chrome.storage.local.get('deskBotSummary');if(s&&(!s.enabled||s.active||s.nextDue===null||s.nextDue>Date.now()+CLAIM_LEAD_MS))return null;}
  if(msg.type?.startsWith('bot-')||msg.type?.startsWith('runner-'))return automation.handle(msg,sender);
  if(['ai','post-update','schedule','cancel-schedule','confirm-post','prepare','delete-post'].includes(msg.type)){const current=await db();if(current.bot?.jobs.some(j=>j.postId===msg.id&&!['success','failed','cancelled'].includes(j.state)))throw Error('Bài đã vào hàng chờ bot hoặc cần đối soát. Hủy lượt chưa chạy hoặc đối soát trước khi sửa/xóa/thao tác thủ công.');}
+ // 3.8.7-story: vùng ĐĂNG STORY (tách khỏi bài viết). Chỉ bảng điều khiển được thêm/xóa/sắp xếp tin.
+ if(msg.type?.startsWith('story-')){
+  if(sender.url!==chrome.runtime.getURL('dashboard.html'))throw Error('Chỉ quản lý Story từ bảng điều khiển.');
+  if(msg.type==='story-list'){const d=await db();return {stories:d.stories||[],jobs:(d.bot?.jobs||[]).filter(j=>j.kind==='story').map(publicJob),actor:d.bot?.actor||null,enabled:Boolean(d.bot?.enabled)};}
+  const busy=(d,id)=>(d.bot?.jobs||[]).some(j=>j.postId===id&&!['success','failed','cancelled'].includes(j.state));
+  if(msg.type==='story-add')return lock(async()=>{
+   const d=await db();d.stories||=[];const items=msg.items;
+   if(!Array.isArray(items)||!items.length||items.length>50)throw Error('Thêm từ 1 đến 50 tin mỗi lần.');
+   if(d.stories.length+items.length>300)throw Error('Danh sách Story tối đa 300 tin. Xóa bớt tin đã đăng.');
+   const added=[];
+   for(const it of items){
+    let s;
+    if(it?.kind==='text')s={kind:'text',text:String(it.text||'').trim(),media:[]};
+    else if(it?.fileId){
+     const rec=await getStoryFile(it.fileId);if(!rec)throw Error('Không thấy tệp vừa chọn. Chọn lại tệp.');
+     const kind=storyMediaType(rec.type);if(!kind){await deleteStoryFile(rec.id);throw Error('Tệp "'+rec.name+'" không phải ảnh (jpg, png, webp, gif, heic) hoặc video (mp4, mov, webm).');}
+     const limit=kind==='video'?STORY_VIDEO_MB:STORY_IMAGE_MB;if(rec.size>limit*1024*1024){await deleteStoryFile(rec.id);throw Error('Tệp "'+rec.name+'" vượt '+limit+' MB.');}
+     s={kind,name:rec.name,size:rec.size,media:[{type:kind,storyFileId:rec.id,name:rec.name}]};
+    }else if(it?.link)s=storyFromLink(it.link);
+    else throw Error('Tin không hợp lệ.');
+    s.id=crypto.randomUUID();s.createdAt=new Date().toISOString();validStory(s);added.push(s);
+   }
+   d.stories.push(...added);await write(d);return added;
+  });
+  if(msg.type==='story-remove')return lock(async()=>{
+   const d=await db(),s=(d.stories||[]).find(x=>x.id===msg.id);if(!s)return true;
+   if(busy(d,s.id))throw Error('Tin đang trong hàng chờ hoặc cần xác nhận. Hủy lượt hoặc xác nhận trước khi xóa.');
+   for(const m of s.media||[])if(m.storyFileId)await deleteStoryFile(m.storyFileId).catch(()=>{});
+   d.stories=d.stories.filter(x=>x.id!==s.id);await write(d);return true;
+  });
+  if(msg.type==='story-move')return lock(async()=>{
+   const d=await db(),list=d.stories||[],i=list.findIndex(x=>x.id===msg.id),k=i+(msg.dir<0?-1:1);
+   if(i<0||k<0||k>=list.length)return true;[list[i],list[k]]=[list[k],list[i]];await write(d);return true;
+  });
+  throw Error('Yêu cầu Story không hợp lệ.');
+ }
  if(msg.type==='state'){const d=await db();return {...d,...(d.bot?{bot:{...d.bot,jobs:d.bot.jobs.map(publicJob)}}:{}),keyConfigured:!!(await key()),rememberKey:!!(await chrome.storage.local.get('apiKey')).apiKey};}
  if(msg.type==='settings')return lock(async()=>{
   const d=await db();if(!['manual','web','team'].includes(msg.settings.mode))throw Error('Chế độ AI không hợp lệ.');
@@ -304,7 +360,7 @@ async function handle(msg,sender){
  if(msg.type==='cancel-schedule')return lock(async()=>{const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(p?.state==='scheduled'){p.state='draft';p.schedule='';p.reminded=false;event(d,p,'cancelled','Đã hủy lịch nhắc.');await write(d);}return true;});
  if(msg.type==='confirm-post')return lock(async()=>{const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(!p)throw Error('Không tìm thấy bài.');const url=fbUrl(msg.url);const u=new URL(url);if(u.pathname==='/'||!(/\/posts\/|\/permalink\/|\/videos\/|\/reel\/|\/share\//.test(u.pathname)||u.searchParams.has('story_fbid')||u.searchParams.has('fbid')))throw Error('Dán liên kết bài đăng cụ thể, không phải trang cá nhân.');if(p.state==='success')throw Error('Bài đã được xác nhận trước đó.');p.state='success';p.postUrl=url;event(d,p,'success','Người dùng xác nhận đã đăng; chưa xác minh tự động.',url);await write(d);return true;});
  if(msg.type==='prepare'){
-  const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(!p||p.state==='success')throw Error('Bài không hợp lệ hoặc đã đăng.');if(p.mediaReadError||(p.sourceImageCount||0)>(p.media||[]).filter(m=>m.type==='image').length)throw Error('Ảnh đọc từ Docs chưa đầy đủ. Đọc lại nguồn trước khi đăng.');const tab=await chrome.tabs.get(msg.tabId);fbUrl(tab.url);
+  const d=await db();assertEditable(d,msg.id);const p=d.posts.find(p=>p.id===msg.id);if(!p||p.state==='success')throw Error('Bài không hợp lệ hoặc đã đăng.');if(p.sourceKind==='share')throw Error('Mở bài gốc và dùng Chia sẻ trên Facebook.');if(p.mediaReadError||(p.sourceImageCount||0)>(p.media||[]).filter(m=>m.type==='image').length)throw Error('Ảnh đọc từ Docs chưa đầy đủ. Đọc lại nguồn trước khi đăng.');const tab=await chrome.tabs.get(msg.tabId);fbUrl(tab.url);
   if(p.captionNameFilter?.status==='blocked')throw Error(p.captionNameFilter.message);
   const transferOwner='manual:'+crypto.randomUUID();
   try{const files=[];let total=0;for(const [i,m] of p.media.entries()){const f=await mediaFile(m,i,{owner:transferOwner});total+=f.size;if(total>POST_LIMIT_MB*1024*1024)throw Error('Tổng media vượt '+POST_LIMIT_MB+' MB.');files.push(f);}
@@ -314,6 +370,7 @@ async function handle(msg,sender){
   }catch(e){await lock(async()=>{const latest=await db(),q=latest.posts.find(x=>x.id===p.id);if(q){q.state='error';event(latest,q,'error',e.message);await write(latest);}});throw e;}finally{await releaseTransfers(transferOwner).catch(()=>{});}
  }
  if(msg.type==='export'){const d=await db();return {version:3,sources:d.sources,posts:d.posts,logs:d.logs,...(d.bot?{automation:{actor:d.bot.actor,jobs:d.bot.jobs.map(publicJob)}}:{})};}
+ if(msg.type==='clear-posts')return lock(async()=>{const d=await db();const busy=new Set((d.bot?.jobs||[]).filter(j=>!['success','failed','cancelled'].includes(j.state)&&!(j.state==='queued'&&!d.bot.enabled)).map(j=>j.postId));const before=d.posts.length;d.posts=d.posts.filter(p=>busy.has(p.id));const live=new Set(d.posts.map(p=>p.id));let cancelled=0;for(const j of d.bot?.jobs||[])if(j.state==='queued'&&!live.has(j.postId)){j.state='cancelled';j.error='Đã xóa dàn bài';cancelled++;}await write(d);return {removed:before-d.posts.length,kept:d.posts.length,cancelled};});
  if(msg.type==='delete-post')return lock(async()=>{const d=await db();assertEditable(d,msg.id);d.posts=d.posts.filter(p=>p.id!==msg.id);await write(d);return true;});
  throw Error('Yêu cầu không hợp lệ.');
 }
@@ -329,3 +386,6 @@ void audiences.ensure().catch(console.error);
 
 chrome.alarms.clear('desk-comment-runtime').catch(console.error);
 comments.ensureRunner().catch(console.error);
+
+// 3.8.8-hub: báo trạng thái về FB Desk Hub trên máy (chỉ quan sát; Hub không chạy thì bỏ qua).
+initHubReport();

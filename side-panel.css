@@ -1,0 +1,54 @@
+/* 3.8.7: bố cục hẹp cho dashboard trong thanh bên Chrome. */
+@media (max-width: 660px) {
+  header { gap: 10px; padding: 12px; }
+  header > *, .brand > div, main > * { min-width: 0; max-width: 100%; }
+  header .brand, header .row, .desk-head-status, .desk-account, .page-heading,
+  .panel-head, .row.actions { flex-wrap: wrap; }
+  header .brand { gap: 8px; }
+  nav[role="tablist"] { gap: 5px 10px; padding: 6px 12px; height: auto; flex-wrap: wrap; }
+  nav[role="tablist"] button { flex: 0 0 auto; padding: 6px 4px; }
+  main { padding: 12px; }
+  .panel { padding: 12px; min-width: 0; }
+  .top-grid, .detail-grid, .mode-grid, .two, .persona-grid { grid-template-columns: minmax(0,1fr); }
+  .posts { max-height: none; }
+  .table-wrap { max-width: 100%; overflow: auto; }
+  .page-heading h1 { font-size: clamp(20px,6vw,31px); }
+  .panel label, .panel td, .post-card { overflow-wrap: anywhere; }
+  dialog { max-width: calc(100vw - 20px); }
+}
+
+#research { padding: 0; }
+#research-frame { display: block; width: 100%; height: 76vh; border: 0; }
+
+
+/* App identity and compact navigation */
+body > header { min-height: 0; gap: 10px; padding-block: 10px; }
+.brand .desk-mark { width: 78px; height: 51px; object-fit: contain; }
+header .brand .desk-wordmark small { display: block; color: var(--ink); font-size: 14px; letter-spacing: 0; font-weight: 750; }
+header .brand { flex-wrap: wrap; }
+nav[role="tablist"] { height: auto; flex-wrap: wrap; gap: 6px; padding-block: 8px; }
+nav[role="tablist"] button {
+  min-height: 42px; padding: 6px 12px; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
+}
+nav[role="tablist"] button.active { color: #123e81; background: #e4efff; border-color: #a0bfff; }
+.desk-tools { padding: 8px 14px; }
+.desk-tools > summary, .connections-panel > summary { cursor: pointer; font-weight: 700; }
+.desk-tools .desk-overview { padding: 8px 0 0; }
+.connections-panel[open] > summary { margin-bottom: 8px; }
+.run-control { padding-block: 10px; gap: 8px; }
+.run-control #run-bridge:empty { display: none; }
+main {
+  background-image: linear-gradient(color-mix(in srgb, var(--canvas) 93%, transparent), color-mix(in srgb, var(--canvas) 93%, transparent)), url("kglobal-icon.png");
+  background-position: center, right 12px bottom 12px;
+  background-repeat: no-repeat;
+  background-size: cover, min(36vw, 240px) auto;
+}
+#read-all, #auto-schedule { background: #174d9c; border-color: #174d9c; color: #fff; }
+#read-all:hover:not(:disabled), #auto-schedule:hover:not(:disabled) { background: #103d7d; }
+@media (max-width: 660px) {
+  nav[role="tablist"] button { flex: 1 1 auto; }
+  .run-control button, .workflow-actions button { white-space: normal; min-height: 42px; }
+  .workflow-actions .row > button { flex: 1 1 130px; }
+  .page-heading { margin-block: 8px 12px; }
+}
