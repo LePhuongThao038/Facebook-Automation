@@ -110,6 +110,11 @@ async function resolveVideoSource(sourceUrl,signal){
   return 'https://www.facebook.com/watch/?v='+ranked[0][0];
  }catch{return sourceUrl;}
 }
+// 3.8.9: Google Docs để ảnh 1x1 px ở chỗ ảnh chưa tải được; đăng lên thành ô đen. Chặn trước khi mở ô soạn bài.
+async function guardBlankImage(blob,index){
+ let b;try{b=await createImageBitmap(blob);}catch{return;}// định dạng trình duyệt không đọc được (vd HEIC): để Facebook tự kiểm tra
+ const {width,height}=b;b.close();if(width<10||height<10)throw Error('Ảnh '+(index+1)+' bị hỏng từ nguồn (chỉ '+width+'x'+height+' px, sẽ thành ô đen). Chưa đăng. Lấy lại bài bằng Post Research rồi đưa thẳng sang FB Desk.');
+}
 async function mediaFile(m,index,{signal,owner='manual'}={}){
  // 3.8.7-story: tệp người dùng chọn từ máy cho Story (IndexedDB riêng), không tải qua mạng.
  if(m?.storyFileId){
@@ -120,7 +125,7 @@ async function mediaFile(m,index,{signal,owner='manual'}={}){
   return storeTransfer(rec.blob,{type,name:'story-'+(index+1)+'.'+extension},owner);
  }
  // 3.8.9-docx: ảnh gốc lấy từ file Word, đã cất trong IndexedDB lúc đọc nguồn.
- {const id=docxImageId(m?.url);if(id){const rec=await getDocxImage(id);if(!rec?.blob)throw Error('Ảnh '+(index+1)+' của file Word không còn trên máy. Đọc lại nguồn Word.');return storeTransfer(rec.blob,{type:rec.type,name:'anh-'+(index+1)+'.'+(rec.type.split('/')[1]==='jpeg'?'jpg':rec.type.split('/')[1])},owner);}}
+ {const id=docxImageId(m?.url);if(id){const rec=await getDocxImage(id);if(!rec?.blob)throw Error('Ảnh '+(index+1)+' của file Word không còn trên máy. Đọc lại nguồn Word.');await guardBlankImage(rec.blob,index);return storeTransfer(rec.blob,{type:rec.type,name:'anh-'+(index+1)+'.'+(rec.type.split('/')[1]==='jpeg'?'jpg':rec.type.split('/')[1])},owner);}}
  let url;try{url=mediaFetchUrl(m?.url);}catch(e){throw Error('Tệp '+(index+1)+': '+e.message);}if(!url)throw Error('Media không có liên kết HTTPS hợp lệ.');
  let r;
  if(m.manifest){
@@ -144,6 +149,7 @@ async function mediaFile(m,index,{signal,owner='manual'}={}){
  const bytes=new Uint8Array(Math.min(size,4096));let offset=0;for(const c of chunks){const part=c.subarray(0,bytes.length-offset);bytes.set(part,offset);offset+=part.length;if(offset===bytes.length)break;}
  if(!size)throw Error('Media '+(index+1)+' là tệp rỗng.');
  const type=mediaType(header,bytes,m.type),extension=({'video/quicktime':'mov','image/jpeg':'jpg'})[type]||type.split('/')[1];
+ if(m.type!=='video')await guardBlankImage(new Blob(chunks,{type}),index);
  return storeTransfer(new Blob(chunks,{type}),{type,name:'media-'+(index+1)+'.'+extension},owner);
 }
 async function handle(msg,sender){

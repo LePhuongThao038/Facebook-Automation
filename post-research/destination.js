@@ -41,7 +41,7 @@ async function copyToDocs(){
   }
   try{await navigator.clipboard.write([new ClipboardItem(clipboardPackage(posts,character))])}
   catch{throw Error('Chrome chưa cho sao chép. Bấm Tải Word để lưu toàn bộ bài và ảnh.')}
-  status('Đã sao chép '+posts.length+' bài. '+(manual?'Đặt con trỏ ở vị trí muốn thêm rồi nhấn Ctrl+V.':'Nhấn Ctrl+V trong Google Docs để dán.'));
+  status('Đã sao chép '+posts.length+' bài. '+(manual?'Đặt con trỏ ở vị trí muốn thêm rồi nhấn Ctrl+V.':'Nhấn Ctrl+V trong Google Docs để dán.')+' Sau khi dán, chờ mọi ảnh hiện đủ: ảnh nào Google không tải được sẽ thành ô đen khi đăng. Nhiều ảnh thì nên bấm đưa thẳng sang FB Desk.');
   await chrome.tabs.create({url:target});
 }
 if(!configured()){

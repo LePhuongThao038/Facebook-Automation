@@ -44,8 +44,10 @@ export async function docxToHtml(buf,key,progress=()=>{}){
   html+=`<p style="margin-left:${Math.max(0,twips/20)}pt">${inline(p)}</p>`;if(i%500===0)progress(`Đang đọc đoạn ${i+1}/${paras.length}…`);
  }
  html+='</body></html>';
+ // 3.8.9: đếm chỗ ảnh hỏng (ảnh 1x1 px Google Docs để thay ảnh chưa tải được) để báo ngay khi đọc nguồn.
+ let blank=0;for(const it of pending){if(it.size>4096)continue;try{const b=await createImageBitmap(it.blob);if(b.width<10||b.height<10)blank+=html.split(DOCX_PREFIX+encodeURIComponent(it.id)+'"').length-1;b.close();}catch{}}
  for(let i=0;i<pending.length;i+=20){progress(`Đang lưu ảnh gốc ${Math.min(i+20,pending.length)}/${pending.length}…`);const batch=pending.slice(i,i+20);await tx('readwrite',store=>{for(const it of batch)store.put(it);});}
- return {html,images:total};
+ return {html,images:total,blank};
 }
 export function docsId(url){try{return new URL(url).pathname.match(/\/document\/d\/([\w-]{20,})/)?.[1]||'';}catch{return '';}}
 // File .docx trên Drive mở bằng Docs, hoặc Docs thường: Google đều xuất được bản .docx với ảnh gốc.

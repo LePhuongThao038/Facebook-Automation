@@ -27,6 +27,18 @@ function dfStageDocx(ims){
   ['word/document.xml',dec+'<w:document xmlns:w="'+ns+'" xmlns:r="'+o+'" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'+body+'<w:sectPr/></w:body></w:document>']]);
 }
 let dfRunning=false;
+// 3.8.9: chỗ ảnh Google Docs chưa tải được chỉ là ảnh 1x1 px. Trước đây vẫn xử lý tiếp và ra ô đen khi đăng.
+async function dfBlank(blob){try{const b=await createImageBitmap(blob),x=b.width<10||b.height<10;b.close();return x;}catch{return false;}}
+const DF_BLANK_HELP='Mở Docs xem ảnh ở các bài này: nếu đang hiện dần thì chờ hiện đủ rồi chạy lại; nếu trống hẳn thì dùng Post Research lấy lại bài và bấm đưa sang FB Desk (không qua Docs), hoặc xóa ô ảnh trống đó.';
+function dfBlankPosts(files,bad){
+ const dec=new TextDecoder(),parse=n=>new DOMParser().parseFromString(dec.decode(files.get(n)),'application/xml'),R='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+ const ids=new Set([...parse('word/_rels/document.xml.rels').getElementsByTagName('Relationship')].filter(r=>bad.has('word/'+r.getAttribute('Target').replace(/^\/?word\//,''))).map(r=>r.getAttribute('Id')));
+ let cur='Đầu tài liệu',count=0,total=0;const by=new Map();
+ for(const e of parse('word/document.xml').getElementsByTagName('*')){
+  if(e.localName==='p'){const t=[...e.getElementsByTagName('*')].filter(x=>x.localName==='t').map(x=>x.textContent).join('').trim(),m=t.match(/^Bài \d+/);if(m)cur=m[0];}
+  else if(e.localName==='blip'){total++;if(ids.has(e.getAttributeNS(R,'embed'))){count++;by.set(cur,(by.get(cur)||0)+1);}}}
+ return {count,total,by};
+}
 async function dfRun(link,status){
  if(dfRunning)return;dfRunning=true;const say=t=>status(t);
  try{
@@ -44,7 +56,7 @@ async function dfRun(link,status){
    const batch=all.slice(st.done,st.done+DF_BATCH),outs=[];
    for(const [i,im] of batch.entries()){
     say(`Ảnh ${st.done+i+1}/${all.length}: đang xử lý…`);
-    const blob=await (await fetch(im.uri)).blob(),r=await bwRunWorker(blob,s);outs.push(r);}
+    const blob=await (await fetch(im.uri)).blob();if(await dfBlank(blob))throw Error(`Ảnh ${st.done+i+1} trong Docs chưa tải được (chỉ là ô trống 1x1 px). `+DF_BLANK_HELP);const r=await bwRunWorker(blob,s);outs.push(r);}
    say(`Đang thay ${batch.length} ảnh vào bản sao (ảnh ${st.done+1}–${st.done+batch.length}/${all.length})…`);
    let temp;try{
     temp=(await upload(t,{name:'Ảnh tạm – xử lý watermark',mimeType:dm},dfStageDocx(outs))).id;
@@ -89,6 +101,8 @@ async function dfRunWord(link,status){
   const r=await fetch('https://docs.google.com/document/d/'+src+'/export?format=docx',{credentials:'include'});
   const ct=r.headers.get('content-type')||'';if(!r.ok||ct.includes('text/html'))throw Error('Không tải được tài liệu. Hãy đăng nhập Google trong profile này bằng tài khoản xem được tài liệu.');
   const files=await dfUnzip(await r.arrayBuffer()),media=[...files.keys()].filter(k=>/^word\/media\/.+\.(jpe?g|png|webp|gif|bmp)$/i.test(k));
+  const bad=new Set();for(const k of media)if(files.get(k).length<=4096&&await dfBlank(new Blob([files.get(k)])))bad.add(k);
+  if(bad.size){const {count,total,by}=dfBlankPosts(files,bad);if(count)throw Error(`${count}/${total} chỗ ảnh trong Docs bị trống, đăng lên sẽ thành ô đen: ${[...by].map(([b,n])=>b+' ('+n+')').join(', ')}. `+DF_BLANK_HELP);for(const k of bad)media.splice(media.indexOf(k),1);}
   // Ảnh đã xử lý được giữ trong bộ nhớ đệm theo tài liệu + tên ảnh: chạy lại thì bỏ qua ảnh đã xong.
   const cache=await caches.open('desk-docfix-v1'),key=k=>'https://desk.local/docfix/'+src+'/'+encodeURIComponent(k);let done=0;
   for(const [i,k] of media.entries()){
