@@ -220,7 +220,7 @@ export function createAutomation({db,write,lock,event,mediaFile,mediaChunk,media
    const result=await lock(async()=>{
     const d=await db(),b=bot(d),ids=msg.ids,mode=msg.mode;
     if(!['now','schedule','dry'].includes(mode))throw Error('Chế độ xếp tin không hợp lệ.');
-    if(!Array.isArray(ids)||!ids.length||ids.length>50||new Set(ids).size!==ids.length)throw Error('Chọn từ 1 đến 50 tin khác nhau.');
+    if(!Array.isArray(ids)||!ids.length||ids.length>200||new Set(ids).size!==ids.length)throw Error('Chọn từ 1 đến 200 tin khác nhau.');/* 3.8.9: Docs tin nổi bật có thể gần 100 tin, nâng giới hạn từ 50 lên 200. */
     if(mode==='dry'&&ids.length!==1)throw Error('Chạy thử từng tin một.');
     if(b.jobs.some(j=>!terminalStates.includes(j.state)&&j.actor.url!==actor.url))throw Error('Tài khoản hàng chờ khác tài khoản Facebook hiện tại.');
     const stories=ids.map(id=>{const s=(d.stories||[]).find(x=>x.id===id);if(!s)throw Error('Không tìm thấy tin.');return s;});
@@ -335,15 +335,15 @@ export function createAutomation({db,write,lock,event,mediaFile,mediaChunk,media
   if(msg.type==='runner-media-chunk'||msg.type==='runner-media-release'){
    const d=await db(),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id)throw Error('Bot đã dừng.');
    const owner=j.id+':'+j.token;if(msg.type==='runner-media-release')return prefetched?.owner===owner?clearPrefetch():mediaRelease(owner);
-   if(!bot(d).enabled||j.state!=='running')throw Error('Bot đã dừng.');return mediaChunk(msg.transferId,msg.index,owner);
+   if(!live(bot(d),j)||j.state!=='running')throw Error('Bot đã dừng.');/* 3.8.9: Story chạy khi bot bài viết tắt; trước đây bị chặn ở đây */return mediaChunk(msg.transferId,msg.index,owner);
   }
   if(msg.type==='runner-media'){
-   const d=await db(),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id||!bot(d).enabled||j.state!=='running')throw Error('Bot đã dừng.');const m=j.post.media[msg.index];if(!m)throw Error('Media không tồn tại.');
+   const d=await db(),j=job(d,msg.jobId);if(msg.token!==j.token||j.runnerTabId!==sender.tab?.id||!live(bot(d),j)||j.state!=='running')throw Error('Bot đã dừng.');const m=j.post.media[msg.index];if(!m)throw Error('Media không tồn tại.');
    const cached=prefetched;
    if(cached?.owner===mediaOwner(j)&&cached.signature===JSON.stringify(j.post.media)){
     const file=await cached.files[msg.index];
     const current=await db(),fresh=job(current,msg.jobId);
-    if(!bot(current).enabled||fresh.state!=='running'||fresh.token!==msg.token||fresh.runnerTabId!==sender.tab?.id)throw Error('Bot đã dừng.');
+    if(!live(bot(current),fresh)||fresh.state!=='running'||fresh.token!==msg.token||fresh.runnerTabId!==sender.tab?.id)throw Error('Bot đã dừng.');
     if(prefetched===cached&&file&&cached.signature===JSON.stringify(fresh.post.media))return file;
    }
    const controller=new AbortController();transfers.set(j.id,controller);const timer=setTimeout(()=>controller.abort(),900000);try{return await mediaFile(m,msg.index,{signal:controller.signal,owner:j.id+':'+j.token});}finally{clearTimeout(timer);if(transfers.get(j.id)===controller)transfers.delete(j.id);}

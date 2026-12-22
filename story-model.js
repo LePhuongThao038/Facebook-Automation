@@ -22,6 +22,8 @@ export function storyFromLink(value){
  if(String(value||'').trim().startsWith('{'))return storyFromJson(value);
  let u;try{u=new URL(String(value||'').trim());}catch{throw Error('Link không hợp lệ.');}
  if(u.protocol!=='https:')throw Error('Chỉ nhận link https.');
+ // 3.8.9: link Google Docs dán nhầm vào ô link từng bị nhận thành 1 tin ảnh tên "edit".
+ if(u.hostname==='docs.google.com')throw Error('Đây là link Google Docs: dán vào ô "Hoặc link Google Docs chứa tin" rồi bấm ↓ Lấy tin từ Docs.');
  if(/(^|\.)facebook\.com$/.test(u.hostname)){
   const reel=/\/reels?\/\d+/.test(u.pathname),video=/\/videos\/(?:pcb\.\d+\/)?\d+/.test(u.pathname)||(/^\/watch\/?$/.test(u.pathname)&&u.searchParams.has('v'));
   if(!reel&&!video)throw Error('Link Facebook phải là link riêng của video hoặc Reel (/reel/…, /videos/…, /watch/?v=…), không phải link bài viết.');

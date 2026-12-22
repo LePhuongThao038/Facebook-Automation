@@ -153,7 +153,7 @@ function bwStamp(ctx,W,H,text,tplId){
  let s=make();
  if(t.pos==='tile'){ctx.save();ctx.translate(W/2,H/2);ctx.rotate(-Math.PI/6);const sx=s.width*1.15,sy=s.height*1.3,R=Math.hypot(W,H)/2+s.width;
   for(let j=0,y=-R;y<R;y+=sy,j++)for(let x=-R+(j%2)*sx/2;x<R;x+=sx)ctx.drawImage(s,x,y);ctx.restore();return;}
- if(s.width>W*.9){px=Math.floor(px*W*.9/s.width);s=make();}
+ if(s.width>W*.9){px=Math.floor(px*W*.9/s.width);if(px<6)return;/* 3.8.9: ảnh quá hẹp (icon, ảnh vài px): chữ co về 0px làm drawImage lỗi và dừng cả lượt, nên bỏ qua đóng dấu */s=make();}
  const x={br:W-s.width-m,bl:m,bc:(W-s.width)/2,c:(W-s.width)/2,lc:(W-s.width)/2}[t.pos],y={c:(H-s.height)/2,lc:H*.62}[t.pos]??H-s.height-m;
  ctx.drawImage(s,Math.round(x),Math.round(y));
 }
