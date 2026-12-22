@@ -53,10 +53,32 @@ const outerCaption=(card,share,expand=false)=>{
 };
 const roots=()=>all('[role=dialog]').filter(vis).reverse(),root=()=>roots().find(e=>e.querySelector(msg)||/bài viết|post by|của |reel/i.test(e.ariaLabel||''))||document.querySelector('[role=main]')||document.body;
 const step=mode==='profileStep';
+// 3.8.9: mã nhận dạng ổn định của một bài. Mã pfbid trong link bài đổi giữa các lần mở trang, còn mã số của album (pcb),
+// ảnh, video/reel thì không. Bài chỉ có chữ dùng caption. Bỏ link trong caption, bình luận và bài gốc được chia sẻ.
+const captionKey=text=>{const t=globalThis.researchCaption.normalize(text).toLowerCase().replace(/(?:…|\.{3})$/,'').slice(0,80).trim();if(t.length<15)return '';let h=5381;for(const c of t)h=(h*33^c.codePointAt(0))>>>0;return 'c:'+h.toString(36)+':'+t.length;};
+function stableKeys(card,share,text){
+ const ids=new Set(),albums=new Set();
+ for(const a of all('a[href]',card)){
+  if(a.closest(msg)||globalThis.researchCaption.isComment(a)||share&&(share.attachment?.contains(a)||share.embedded.contains(a)||(share.embedded.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING)))continue;
+  let u;try{u=new URL(a.href,location.href)}catch{continue}
+  if(!/(^|\.)facebook\.com$/.test(u.hostname))continue;
+  const album=(u.searchParams.get('set')||'').match(/^pcb\.(\d{3,})$/)?.[1]||u.pathname.match(/\/pcb\.(\d{3,})\//)?.[1];if(album)albums.add('m:'+album);
+  const id=(/^\/photo(?:\.php|\/)?$/.test(u.pathname)&&u.searchParams.get('fbid'))||(/^\/watch\/?$/.test(u.pathname)&&u.searchParams.get('v'))
+   ||u.pathname.match(/\/(?:reels?|videos|posts)\/(?:pcb\.\d+\/)?(\d+)\/?$/)?.[1]||(/\/(?:permalink|story)\.php$/.test(u.pathname)&&u.searchParams.get('story_fbid'));
+  if(/^\d{3,}$/.test(id||''))ids.add('m:'+id);
+ }
+ const keys=[...albums,...ids].slice(0,8);
+ if(keys.length)return keys;
+ // Còn ảnh lớn hoặc video mà chưa có link: chưa đủ căn cứ, không dùng caption (nhiều bài bán hàng trùng caption).
+ if(!share&&all('img,video',card).some(e=>!globalThis.researchCaption.isComment(e)&&e.clientWidth>=200))return [];
+ const c=captionKey(share?text+' '+share.originalUrl.replace(/pfbid\w+/g,''):text);return c?[c]:[];
+}
 if(!globalThis.__researchCaptionSnapshots)globalThis.__researchCaptionSnapshots=new Map();
-const previewRows=entries=>entries.map(([url,title])=>({url,title,body:globalThis.__researchCaptionSnapshots.get(url)?.text||'',captionPartial:globalThis.__researchCaptionSnapshots.get(url)?.partial||false, sharedOriginalUrl:globalThis.__researchCaptionSnapshots.get(url)?.sharedOriginalUrl||'', sharedOriginalUnavailable:Boolean(globalThis.__researchCaptionSnapshots.get(url)?.sharedOriginalUnavailable)}));
+const previewRows=entries=>entries.map(([url,title])=>({url,title,body:globalThis.__researchCaptionSnapshots.get(url)?.text||'',captionPartial:globalThis.__researchCaptionSnapshots.get(url)?.partial||false, sharedOriginalUrl:globalThis.__researchCaptionSnapshots.get(url)?.sharedOriginalUrl||'', sharedOriginalUnavailable:Boolean(globalThis.__researchCaptionSnapshots.get(url)?.sharedOriginalUnavailable),keys:globalThis.__researchKeys?.get(url)||[]}));
 let lastStoryDate='';
-if(step||mode==='profile'){const quota=limit;let sent=0;if(!known.length||!globalThis.__researchAliases)globalThis.__researchAliases=new Map();let map=new Map((known.length?globalThis.__researchCarry:[])||[]),skip=new Set(known),idle=0,prev='',ended=false,total=null;for(let i=0;i<(step?1:150);i++){// Facebook hydrates some timestamps on hover. The visible comment date also
+if(step||mode==='profile'){const quota=limit;let sent=0;if(!known.length||!globalThis.__researchAliases){globalThis.__researchAliases=new Map();globalThis.__researchKeys=new Map();globalThis.__researchSeen={ids:new Set(),count:0};}
+const seen=globalThis.__researchSeen,skippedNow=[],see=ids=>{const fresh=!ids.some(id=>seen.ids.has(id));for(const id of ids)seen.ids.add(id);if(fresh)seen.count++;return fresh;};
+let map=new Map((known.length?globalThis.__researchCarry:[])||[]),skip=new Set(known),idle=0,prev='',ended=false,total=null;for(let i=0;i<(step?1:150);i++){// Facebook hydrates some timestamps on hover. The visible comment date also
 // carries the parent post URL. Resolve one permalink per story, never per photo.
 const stories = new Set();
 for(const card of all('article,[role=article]',root())){
@@ -110,8 +132,15 @@ for (const card of list) {
    return !named||!ownerPath||ownerPath==='/profile.php'||ownerPath==='/'+named;
   });
   const h=share?share.wrapperUrl:direct||localMedia;
-  if (!h || skip.has(h)) continue;
+  if (!h) continue;
   const captured=outerCaption(card,share);
+  // 3.8.9: bỏ qua bài đã lấy theo mã ổn định, kể cả khi link pfbid đã đổi.
+  const keys=stableKeys(card,share,captured.text),ids=[...keys,h];
+  // Ảnh chưa có link: đọc lại sau một nhịp để kịp có mã ổn định.
+  if(!keys.length&&!share&&!skip.has(h)&&!pass2.has(card)&&all('img,video',card).some(e=>!globalThis.researchCaption.isComment(e)&&e.clientWidth>=200)){deferred.push(card);continue;}
+  if (ids.some(id=>skip.has(id))) {if(see(ids))skippedNow.push(ids[0]);continue;}
+  const twin=keys.length&&[...map.keys()].find(u=>u!==h&&globalThis.__researchKeys.get(u)?.some(k=>keys.includes(k)));
+  if(twin)continue;
   if(share)globalThis.__researchCaptionSnapshots.set(h,{...captured,sharedOriginalUrl:share.originalUrl,sharedOriginalUnavailable:Boolean(share.originalUnavailable)});
   else if(captured.text)globalThis.__researchCaptionSnapshots.set(h,globalThis.researchCaption.choose(captured,globalThis.__researchCaptionSnapshots.get(h)));
   const preview=captured.text||txt(heading).slice(0,130)||h.split('/').pop();
@@ -120,6 +149,7 @@ for (const card of list) {
   const alias=media && globalThis.__researchAliases.get(media);
   if(alias && alias!==h && (map.has(alias)||skip.has(alias))) continue;
   if(media) globalThis.__researchAliases.set(media,h);
+  see(ids);globalThis.__researchKeys.set(h,[...new Set([...(globalThis.__researchKeys.get(h)||[]),...keys])]);
   map.set(h,preview);
 }
 }
@@ -129,7 +159,7 @@ if(scanId && count>sent && globalThis.chrome?.runtime?.sendMessage){
   sent=count;
   chrome.runtime.sendMessage({type:'profileProgress',scanId,rows,count,total}).catch(()=>{});
 }
-if(map.size>=quota||end||(total!==null&&map.size+skip.size>=total)){ended=end||total===map.size+skip.size;break}let sc=feed;
+if(map.size>=quota||end||(total!==null&&seen.count>=total)){ended=end||seen.count>=total;break}let sc=feed;
 while(sc!==document.body && sc.parentElement && !(sc.scrollHeight>sc.clientHeight+10 && /auto|scroll|overlay/.test(getComputedStyle(sc).overflowY))) sc=sc.parentElement;
 if(sc===document.body || !sc.parentElement) sc=document.scrollingElement||document.documentElement;
 
@@ -144,7 +174,7 @@ if(step){
 }
 else if(idle===6||idle===12) sc.scrollBy(0,-180);
 else sc.scrollBy(0,Math.max(500,Math.round(sc.clientHeight*.85)));
-if(!step)await pause(700)}let rows=previewRows([...map].slice(0,quota));globalThis.__researchCarry=[...map].slice(quota);return {rows,lastStoryDate,total:total>=skip.size+rows.length&&total!==null?total:null,ended:ended&&map.size===rows.length}}
+if(!step)await pause(700)}let rows=previewRows([...map].slice(0,quota));globalThis.__researchCarry=[...map].slice(quota);return {rows,lastStoryDate,skipped:skippedNow,total:total!==null&&total>=seen.count?total:null,ended:ended&&map.size===rows.length}}
 // 0.2.28: trang ảnh riêng (/photo/?fbid=…) có bản lớn (vd 1536×2048); ảnh trong bài chỉ là ảnh thu nhỏ (vd 443×590).
 if(mode==='photo-image'){for(let i=0;i<30;i++){let im=all('img[data-visualcompletion="media-vc-image"],[role=main] img').filter(e=>vis(e)&&e.naturalWidth>200&&e.complete).sort((a,b)=>b.naturalWidth*b.naturalHeight-a.naturalWidth*a.naturalHeight)[0];if(im&&/^\/photo/.test(location.pathname))return im.src;await pause(300)}return ''}
 if(mode==='gallery'){let seen=new Set,images=[],album=new URL(location.href).searchParams.get('set');if(!album?.startsWith('pcb.'))return [];for(let i=0;i<50;i++){let im=all('img[data-visualcompletion="media-vc-image"],[role=main] img').filter(e=>vis(e)&&e.naturalWidth>200).sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];if(!im||seen.has(im.src)||new URL(location.href).searchParams.get("set")!==album)break;seen.add(im.src);images.push(im.src);let next=all(buttons+',a[aria-label]').find(x=>vis(x)&&/^(ảnh tiếp theo|next photo)$/i.test(x.ariaLabel||''));if(!next)break;next.click();for(let j=0;j<15&&im.isConnected&&seen.has(im.src);j++)await pause(150);await pause(320)}return images}

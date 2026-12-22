@@ -12,10 +12,11 @@ async function scan(mode, quota){if(mode==='post')return withVisibleTab(()=>scan
 async function withVisibleTab(work){let home;try{home=await chrome.tabs.getCurrent()}catch{}
  try{const t=await chrome.tabs.get(tabId);await chrome.tabs.update(tabId,{active:true});const w=await chrome.windows.get(t.windowId);if(w.state==='minimized')await chrome.windows.update(w.id,{state:'normal'});await sleep(600)}catch{}
  try{return await work()}finally{if(home?.id)await chrome.tabs.update(home.id,{active:true}).catch(()=>{})}}
-async function scanInTab(mode, quota){const target={tabId};await chrome.scripting.executeScript({target,files:['caption.js','scan.js'].map(file=>location.pathname.startsWith('/post-research/')?'post-research/'+file:file)});let [r]=await chrome.scripting.executeScript({target,func:async (m,n,k,id)=>{try{return {data:await globalThis.researchScan(m,n===null?Infinity:n,k,id)}}catch(e){return {error:e.message}}},args:[mode,quota??commentLimit(),mode.startsWith("profile")?[...pending.keys(),...takenUrls]:[],mode==="profile"?liveScanId:null]});if(!r?.result||r.result.error)throw Error(r?.result?.error||'Không đọc được trang Facebook.');return r.result.data}
-let liveScanId=null;
+async function scanInTab(mode, quota){const target={tabId};await chrome.scripting.executeScript({target,files:['caption.js','scan.js'].map(file=>location.pathname.startsWith('/post-research/')?'post-research/'+file:file)});let [r]=await chrome.scripting.executeScript({target,func:async (m,n,k,id)=>{try{return {data:await globalThis.researchScan(m,n===null?Infinity:n,k,id)}}catch(e){return {error:e.message}}},args:[mode,quota??commentLimit(),mode.startsWith("profile")?[...pending.keys(),...[...postKeys.values()].flat(),...takenUrls]:[],mode==="profile"?liveScanId:null]});if(!r?.result||r.result.error)throw Error(r?.result?.error||'Không đọc được trang Facebook.');return r.result.data}
+let liveScanId=null;const postKeys=new Map();// link bài → mã ổn định (ảnh/album/reel) để nhận lại bài cũ
 function receivePreviews(rows) {
-  for(const {url,title,body,captionPartial,sharedOriginalUrl,sharedOriginalUnavailable} of rows) {
+  for(const {url,title,body,captionPartial,sharedOriginalUrl,sharedOriginalUnavailable,keys} of rows) {
+    if(keys?.length)postKeys.set(url,[...new Set([...(postKeys.get(url)||[]),...keys])]);
     if(sharedOriginalUrl||sharedOriginalUnavailable)captionSnapshots.set(url,{text:body||'',partial:Boolean(captionPartial),method:'share-wrapper',sharedOriginalUrl,sharedOriginalUnavailable});
     else if(body)captionSnapshots.set(url,researchCaption.choose({text:body,partial:Boolean(captionPartial),method:'timeline'},captionSnapshots.get(url)));
     const preview=body||title||'';
@@ -79,8 +80,10 @@ async function readProfilePage(source, dashboard, quota){
   const rows=[], started=Date.now();
   let lastNew=started, nextAttempt=started+6500, attempts=0, askedAstra=false, total=null, detail='';
   let focusTaken=false;
+  // 3.8.9: lướt qua bài đã lấy cũng là đang tiến triển, không coi là bị kẹt. Tối đa 30 phút một lượt.
+  const skippedSeen=new Set();let limitAt=started+300000;
   try{
-    while(rows.length<quota && Date.now()-started<300000){
+    while(rows.length<quota && Date.now()<limitAt){
       let page;
       try{page=await boundedRead(scan('profileStep',quota-rows.length),6500)}
       catch(error){detail=error.message}
@@ -90,7 +93,9 @@ async function readProfilePage(source, dashboard, quota){
         const fresh=page.rows.filter(post=>!pending.has(post.url)).slice(0,quota-rows.length);
         receivePreviews(fresh);
         rows.push(...fresh);
-        if(fresh.length){
+        const before=skippedSeen.size;for(const id of page.skipped||[])skippedSeen.add(id);
+        if(skippedSeen.size>before)limitAt=Math.min(started+1800000,Math.max(limitAt,Date.now()+300000));
+        if(fresh.length||skippedSeen.size>before){
           lastNew=Date.now();nextAttempt=lastNew+6500;attempts=0;askedAstra=false;detail='';
         }
         $('pageCount').textContent='Đã hiển thị '+pending.size+'/'+(total??'?')+' bài';
@@ -141,7 +146,7 @@ async function readProfilePage(source, dashboard, quota){
         }catch(error){detail=error.message}
         nextAttempt=Date.now()+(askedAstra || action==='reapply_date' || action==='reopen_timeline' ? 25000 : 6500);
       }
-      status('Đang quét · '+rows.length+'/'+quota+' bài trong lượt này.'+
+      status('Đang quét · '+rows.length+'/'+quota+' bài trong lượt này.'+(skippedSeen.size?' Đã lướt qua '+skippedSeen.size+' bài cũ.':'')+
         (seconds>=3?' Đã chờ '+seconds+' giây cho bài mới.'+(focusTaken?' Đã đưa Facebook ra trước.':''):''));
       await sleep(750);
     }
@@ -163,7 +168,7 @@ async function profile(more){
   if(more && !(await chrome.tabs.get(tabId).catch(()=>null)))await openFB(profileURL);
   if(!more){
     resumeDay='';
-    pending.clear();
+    pending.clear();postKeys.clear();
     $('list').replaceChildren();
     selectionCount();
     await openFB(profileURL);
@@ -185,7 +190,7 @@ async function profile(more){
 activity.progress('Đang giữ caption gốc cho '+page.rows.length+' bài…');await fillTitles(page.rows.map(({url,title})=>({url,body:excerpt(title)})));for(const input of document.querySelectorAll('#list input')){
   input.closest('.postCard').querySelector('strong').textContent=cachedTitle(input.value,pending.get(input.value));
 };$('more').hidden=page.ended;$('pageCount').textContent='Đã hiển thị '+pending.size+'/'+(page.ended?pending.size:page.total??'?')+' bài'+(!page.ended&&page.total===null?' · chưa rõ tổng số':'')+(!page.ended&&page.rows.length<quota?' · Facebook chưa tải đủ lượt này':'');$('selection').hidden=false;if(!page.ended&&page.rows.length<quota)activity.fail('Lượt quét đã dừng sau '+page.rows.length+'/'+quota+' bài mới. '+(page.detail||'Facebook chưa hiển thị thêm bài.')+' Bấm “Quét thêm” để thử tiếp.');status(pending.size?'Tìm thấy '+pending.size+' bài. Tick những bài muốn đưa vào tài liệu.':'Chưa tìm thấy bài. Mở tab Facebook vừa tạo để kiểm tra đăng nhập hoặc thử link bài lẻ.')}
-$('go').onclick=()=>run(async()=>{let x=parse($('source').value);character=null;showCharacter();commentLimit();cardStates.clear();delete $('selection').dataset.tracking;titleMap.clear();pending.clear();captionSnapshots.clear();$('bridge').hidden=true;$('selection').hidden=true;$('actions').hidden=true;$('doc').hidden=true;notes=[];$('notes').textContent='';posts=[];if(x.single)await collect([x.url]);else{profileURL=x.url;await profile(false)}});$('source').onkeydown=e=>{if(e.key==='Enter')$('go').click()};$('more').onclick=()=>run(()=>profile(true));$('all').onclick=()=>{document.querySelectorAll('#list input').forEach(x=>x.checked=true);selectionCount()};$('none').onclick=()=>{document.querySelectorAll('#list input').forEach(x=>x.checked=false);selectionCount()};$('start').onclick=()=>run(async()=>{let links=[...document.querySelectorAll('#list input:checked')].map(x=>x.value);if(!links.length)throw Error('Chọn ít nhất một bài.');$('selection').dataset.tracking='true';
+$('go').onclick=()=>run(async()=>{let x=parse($('source').value);character=null;showCharacter();commentLimit();cardStates.clear();delete $('selection').dataset.tracking;titleMap.clear();pending.clear();postKeys.clear();captionSnapshots.clear();$('bridge').hidden=true;$('selection').hidden=true;$('actions').hidden=true;$('doc').hidden=true;notes=[];$('notes').textContent='';posts=[];if(x.single){takenProfile='';takenAlias='';takenUrls=[];paintTaken(null);await collect([x.url]);}else{profileURL=x.url;await profile(false)}});$('source').onkeydown=e=>{if(e.key==='Enter')$('go').click()};$('more').onclick=()=>run(()=>profile(true));$('all').onclick=()=>{document.querySelectorAll('#list input').forEach(x=>x.checked=true);selectionCount()};$('none').onclick=()=>{document.querySelectorAll('#list input').forEach(x=>x.checked=false);selectionCount()};$('start').onclick=()=>run(async()=>{let links=[...document.querySelectorAll('#list input:checked')].map(x=>x.value);if(!links.length)throw Error('Chọn ít nhất một bài.');$('selection').dataset.tracking='true';
 document.querySelectorAll('#list input').forEach(input=>input.disabled=true);
 for(const url of links) cardStage(url,'queued');
 await collect(links)});
@@ -194,7 +199,7 @@ async function media(url){let u=new URL(url);if(u.protocol!=='https:'||!/(^|\.)(
 // 3.8.8: giữ nguyên ảnh gốc từ Facebook (trước đây thu về 1600px và nén lại JPEG 86%). Ảnh JPEG giữ nguyên từng byte;
 // chỉ đổi sang JPEG (chất lượng cao nhất, không thu nhỏ) với định dạng khác, và chỉ thu nhỏ khi vượt 25 megapixel (giới hạn Google Docs).
 async function pic(u){let blob=await media(u),b=await createImageBitmap(blob);const w=b.width,h=b.height,MAXPX=25e6;if(/^image\/jpe?g$/i.test(blob.type)&&w*h<=MAXPX){b.close();return {w,h,data:new Uint8Array(await blob.arrayBuffer())}}let s=Math.min(1,Math.sqrt(MAXPX/(w*h))),c=new OffscreenCanvas(Math.max(1,Math.round(w*s)),Math.max(1,Math.round(h*s)));let ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(b,0,0,c.width,c.height);b.close();return {w:c.width,h:c.height,data:new Uint8Array(await (await c.convertToBlob({type:'image/jpeg',quality:1})).arrayBuffer())}}
-async function collect(urls){posts=[];for(const [i,url] of urls.entries()){cardStage(url,'reading');status('Đang đọc bài '+(i+1)+'/'+urls.length+'…');try{let b=await readResearchPost(url,captionSnapshots.get(url));b.url=b.resolvedUrl||url;b.warnings=[];
+async function collect(urls){posts=[];for(const [i,url] of urls.entries()){cardStage(url,'reading');status('Đang đọc bài '+(i+1)+'/'+urls.length+'…');try{let b=await readResearchPost(url,captionSnapshots.get(url));b.listUrl=url;b.url=b.resolvedUrl||url;b.warnings=[];
 const warn=message=>{b.warnings.push(message);note(message)};
 if(b.captionState==='unreadable')warn('Chưa xác định được caption nguồn; không coi đây là bài vốn không có caption.');if(b.captionFallback)warn('Đã giữ caption lấy từ lượt quét trước cho bài này vì trang chi tiết chưa trả đủ chữ.');if(b.captionPartial)warn('Caption có thể còn bị rút gọn; kiểm tra nội dung trước khi dùng.');await fillTitles([b]);b.title=cachedTitle(b.url,b.body);if(b.unexpandedComments)warn(b.title+": Bỏ "+b.unexpandedComments+" bình luận Facebook chưa mở hết nội dung.");else if(b.stoppedEarly)warn(b.title+": Facebook chưa tải tiếp được bình luận.");b.pics=[];// 0.2.28: luôn lấy ảnh từ trang ảnh (bản lớn), không dùng ảnh thu nhỏ trong bài.
 if(b.gallery){try{let imgs=await retryRead(url,async()=>{const list=await scan('gallery');if(list.length<b.images.length)throw Error('Album chưa tải đủ');return list},{browser:true,source:b.gallery});if(imgs.length>=b.images.length)b.images=imgs;else warn(b.title+': album chỉ đọc được một phần.')}catch{warn(b.title+': chưa mở được album đầy đủ.')}}else if(b.photoLinks?.length&&b.photoLinks.length===b.images.length){const big=[];for(const link of b.photoLinks){try{const src=await retryRead(url,async()=>{const x=await scan('photo-image');if(!x)throw Error('Trang ảnh chưa tải xong');return x},{browser:true,source:link});big.push(src)}catch{big.push('')}}if(big.some(x=>!x))warn(b.title+': có ảnh không mở được trang ảnh, dùng ảnh thu nhỏ.');b.images=b.images.map((u,i)=>big[i]||u)}else if(b.more)warn(b.title+': chỉ lấy được ảnh đang hiển thị.');for(const u of b.images)try{b.pics.push({...await retryRead(url,()=>picPost(u)),src:u})}catch{warn(b.title+': có ảnh không tải được.')}for(const c of b.comments)for(const item of c.attachments||[]){
@@ -229,12 +234,32 @@ async function picPost(u){const s=await wmSettings();if(!wmActive(s))return pic(
 
 // 0.2.29: nhớ bài đã lấy theo từng trang cá nhân. Quét lại cùng trang thì bỏ qua bài đã lấy (không tính vào "Số bài mỗi lượt"),
 // nên mỗi lượt ra đúng các bài CHƯA lấy, từ mới nhất trở xuống. Ghi nhớ khi tạo Docs, tải Word, chép bài hoặc đưa sang FB Desk.
-const TAKEN_KEY='researchTaken';let takenUrls=[],takenProfile='';
+const TAKEN_KEY='researchTaken';let takenUrls=[],takenProfile='',takenAlias='';
 function profileKey(u){try{const x=new URL(u);if(x.pathname==='/profile.php')return 'id:'+x.searchParams.get('id');return 'p:'+x.pathname.replace(/\/+$/,'').toLowerCase();}catch{return ''}}
-async function loadTaken(u){takenProfile=profileKey(u);const all=(await chrome.storage.local.get(TAKEN_KEY))[TAKEN_KEY]||{},rec=all[takenProfile];takenUrls=rec?.urls||[];paintTaken(rec);}
-function paintTaken(rec){const box=$('taken');if(!box)return;box.hidden=!rec?.urls?.length;if(box.hidden)return;$('takenText').textContent='Trang này đã lấy '+rec.urls.length+' bài (lần gần nhất '+new Date(rec.at).toLocaleString('vi-VN')+'). Lượt quét bỏ qua các bài đó, chỉ ra bài chưa lấy.';}
-async function markTaken(list){if(!takenProfile||!list?.length)return;const all=(await chrome.storage.local.get(TAKEN_KEY))[TAKEN_KEY]||{},rec=all[takenProfile]||{urls:[]};const set=new Set(rec.urls);for(const b of list)if(b.url)set.add(b.url);rec.urls=[...set].slice(-5000);rec.at=Date.now();all[takenProfile]=rec;await chrome.storage.local.set({[TAKEN_KEY]:all});takenUrls=rec.urls;paintTaken(rec);}
-async function forgetTaken(){if(!takenProfile)return;const all=(await chrome.storage.local.get(TAKEN_KEY))[TAKEN_KEY]||{};delete all[takenProfile];await chrome.storage.local.set({[TAKEN_KEY]:all});takenUrls=[];paintTaken(null);}
+// 3.8.9: một trang có thể mở bằng tên rút gọn hoặc profile.php?id=…: đọc UID của chủ trang để nhớ chung một chỗ.
+function readOwnerId(){
+ const id=location.pathname==='/profile.php'&&new URL(location.href).searchParams.get('id');if(/^\d+$/.test(id||''))return id;
+ const vanity=location.pathname.split('/')[1].toLowerCase();if(!vanity)return '';
+ const ids=new Set();for(const s of document.scripts)for(const m of s.textContent.matchAll(/"userVanity":"([^"]+)","userID":"(\d+)"/g))if(m[1].toLowerCase()===vanity)ids.add(m[2]);
+ return ids.size===1?[...ids][0]:'';
+}
+// Bộ nhớ: urls = link và mã ổn định của bài đã lấy; count = số bài.
+const takenCount=rec=>rec?.count??rec?.urls?.length??0;
+async function loadTaken(u){
+ const key=profileKey(u),[r]=await chrome.scripting.executeScript({target:{tabId},func:readOwnerId}).catch(()=>[]);
+ takenProfile=r?.result?'id:'+r.result:key;takenAlias=takenProfile===key?'':key;
+ const all=(await chrome.storage.local.get(TAKEN_KEY))[TAKEN_KEY]||{},old=takenAlias&&all[takenAlias];
+ if(old){const now=all[takenProfile];all[takenProfile]={urls:[...new Set([...(now?.urls||[]),...old.urls])],count:takenCount(now)+takenCount(old),at:Math.max(now?.at||0,old.at||0)};delete all[takenAlias];await chrome.storage.local.set({[TAKEN_KEY]:all});}
+ takenUrls=all[takenProfile]?.urls||[];paintTaken(all[takenProfile]);
+}
+function paintTaken(rec){const box=$('taken');if(!box)return;box.hidden=!rec?.urls?.length;if(box.hidden)return;$('takenText').textContent='Trang này đã lấy '+takenCount(rec)+' bài (lần gần nhất '+new Date(rec.at).toLocaleString('vi-VN')+'). Lượt quét bỏ qua các bài đó, chỉ ra bài chưa lấy.';}
+async function markTaken(list){
+ if(!takenProfile||!list?.length)return;
+ const all=(await chrome.storage.local.get(TAKEN_KEY))[TAKEN_KEY]||{},rec=all[takenProfile]||{urls:[],count:0},set=new Set(rec.urls);let count=takenCount(rec);
+ for(const b of list){const ids=[b.url,b.listUrl,...(postKeys.get(b.listUrl)||postKeys.get(b.url)||[])].filter(Boolean);if(!ids.length)continue;if(!ids.some(id=>set.has(id)))count++;for(const id of ids)set.add(id);}
+ all[takenProfile]={urls:[...set].slice(-40000),count,at:Date.now()};await chrome.storage.local.set({[TAKEN_KEY]:all});takenUrls=all[takenProfile].urls;paintTaken(all[takenProfile]);
+}
+async function forgetTaken(){if(!takenProfile)return;const all=(await chrome.storage.local.get(TAKEN_KEY))[TAKEN_KEY]||{};delete all[takenProfile];delete all[takenAlias];await chrome.storage.local.set({[TAKEN_KEY]:all});takenUrls=[];paintTaken(null);}
 document.addEventListener('DOMContentLoaded',()=>{const b=$('takenForget');if(b)b.onclick=()=>{if(confirm('Quên danh sách bài đã lấy của trang này? Lần quét sau sẽ lấy lại từ bài mới nhất.'))forgetTaken();};});
 
 // 0.2.29: nút "Chép bài" trên từng bài đã đọc xong: chép chữ + ảnh (bản lớn, đã qua watermark shop nếu bật) vào bộ nhớ,
