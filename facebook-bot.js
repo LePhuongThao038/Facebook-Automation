@@ -908,7 +908,8 @@ export async function facebookBot(action,payload={}){
         all('a[href]',root).filter(link=>link.hash.startsWith('#?')).length===1){
        clicked.add(a);a.target='_self';botClick(a);
       }
-      if(a.hash.startsWith('#?')||a.href.includes('story_fbid=')){
+      // 3.8.10: nick chuyên nghiệp để mốc thời gian là href="?__cft__...".
+      if(a.hash.startsWith('#?')||/^\?/.test(a.getAttribute('href')||'')||a.href.includes('story_fbid=')){
        a.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
        a.focus({preventScroll:true});
       }

@@ -5,6 +5,8 @@ const DB='desk-docx-media';
 const open=()=>new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('files',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
 async function tx(mode,fn){const db=await open();try{return await new Promise((resolve,reject)=>{const t=db.transaction('files',mode),store=t.objectStore('files');let value;t.oncomplete=()=>resolve(value);t.onerror=t.onabort=()=>reject(t.error||Error('Không lưu được ảnh của file Word.'));fn(store,v=>value=v);});}finally{db.close();}}
 export async function getDocxImage(id){return tx('readonly',(store,set)=>{const r=store.get(String(id||''));r.onsuccess=()=>set(r.result||null);});}
+// 3.8.9: ảnh nhúng từ Docs cũng cất vào đây (embedded-images.js).
+export async function putDocxImages(list){return tx('readwrite',store=>{for(const it of list)store.put(it);});}
 // Ảnh trong bài mang link giả https://desk-docx.invalid/<mã> (qua được kiểm tra HTTPS của bài), background đổi sang ảnh trong IndexedDB.
 export const DOCX_PREFIX='https://desk-docx.invalid/';
 export const docxImageId=url=>{try{const u=new URL(url);return u.hostname==='desk-docx.invalid'?decodeURIComponent(u.pathname.slice(1)):'';}catch{return '';}};

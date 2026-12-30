@@ -7,6 +7,7 @@ DOI-CHIEU-*.json
 CHECKLIST-*.csv
 media-native-host.json
 media-bridge-config.json
+post-research/sheet-config.json
 *.exe
 *.csv
 tests/fixtures/

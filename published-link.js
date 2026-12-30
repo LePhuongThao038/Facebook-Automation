@@ -20,6 +20,9 @@ export function inspectPost(request) {
    return url.pathname.replace(/\/$/,'').toLowerCase();
   }catch{return '';}
  };
+ // 3.8.10: nick bật chế độ chuyên nghiệp để mốc thời gian là href="?__cft__..." (trước đây "#?...") và xáo trộn chữ giờ. Link đó
+ // trỏ về chính trang cá nhân nên bản cũ loại bỏ: không lấy được link bài, kéo theo không đổi được ngày.
+ const blank = a => /^[#?]/.test(a.getAttribute('href')||'');
  const postLink = href => /\/posts\/|story_fbid=|\/videos\/|\/reel\//.test(href||'');
  const visible = el => el.getClientRects().length > 0;
  const wanted = clean(request.text);
@@ -51,7 +54,7 @@ export function inspectPost(request) {
    for(const img of clone.querySelectorAll('img[alt]')) img.replaceWith(document.createTextNode(img.alt));
    if (![root.innerText,clone.textContent].some(value=>clean(value).includes(wanted.slice(0,Math.min(300,wanted.length))))) break;
    const timeish=a=>/ago|vừa xong|phút|giờ|ngày|just now|tháng|lúc|^\s*\d+\s*(?:m|h|d|w|min|hrs?)\s*$/i.test((a.innerText||'')+' '+(a.getAttribute('aria-label')||''))||Boolean(a.querySelector('time,abbr'));
-   const stamps=links.filter(a => a!==author && visible(a) && !message(a) && (author.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING) && ((a.compareDocumentPosition(menu)&Node.DOCUMENT_POSITION_FOLLOWING) || timeish(a)) && (postLink(a.href) || a.getAttribute('href')==='#' || a.hash.startsWith('#?') || timeish(a)) && (/^#/.test(a.getAttribute('href')||'') || person(a.href)!==actorKey));
+   const stamps=links.filter(a => a!==author && visible(a) && !message(a) && (author.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING) && ((a.compareDocumentPosition(menu)&Node.DOCUMENT_POSITION_FOLLOWING) || timeish(a)) && (postLink(a.href) || blank(a) || timeish(a)) && (blank(a) || person(a.href)!==actorKey));
    diag.stamps=stamps.length;diag.hrefs=stamps.slice(0,3).map(a=>(a.getAttribute('href')||'').slice(0,80));
    const ready=stamps.find(a=>postLink(a.href)&&!a.href.endsWith('#'));
    hits.push({stamp:ready||stamps[0]||null,ready:Boolean(ready),root,stamps});
@@ -91,12 +94,15 @@ export async function findPublished(job, existingTabId) {
  let last={};
  try {
   await waitFacebookTab(tab.id,id=>chrome.tabs.get(id),pause);
-  for(let attempt=0;attempt<Math.min(50,24+4*(job.lookupAttempts||0));attempt++){
+  // 3.8.10: đã thấy đúng bài (pending) ở lượt cuối thì cho thêm vài lượt để Facebook gắn link vào mốc thời gian.
+  let limit=Math.min(50,24+4*(job.lookupAttempts||0)),extended=false;
+  for(let attempt=0;attempt<limit;attempt++){
    let result;
    try {
     [ {result} ]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:inspectPost,args:[{actor:job.actor,text:job.post.text,open:true,scroll:attempt>=4 && attempt%3===1}]});
    } catch { /* Clicking the timestamp can replace the document. */ }
    if(result?.diag)last=result.diag;
+   if(result?.pending&&!extended){extended=true;limit=Math.max(limit,attempt+9);}
    if(result?.ambiguous)throw Error('Có nhiều bài trùng nội dung trên trang cá nhân.');
    const url=result?.url && canonicalPost(result.url);
    if(url && !(job.prior||[]).includes(url))return {url,textMatch:true,authorMatch:true};

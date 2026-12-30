@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Facebook Desk K-Global",
-  "version": "3.8.9",
+  "version": "3.8.10",
   "description": "Quản lý nội dung, lịch đăng và bản nháp duyệt thủ công. Kết nối Gemini, Claude và API tương thích OpenAI.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -64,5 +64,5 @@
       "run_at": "document_start"
     }
   ],
-  "version_name": "3.8.8 · Tự đăng (đồng hồ hẹn giờ, chạy thử, album, video, caption)"
+  "version_name": "3.8.10 · Tự đăng (đồng hồ hẹn giờ, chạy thử, album, video, caption)"
 }
